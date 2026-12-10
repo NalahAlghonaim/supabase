@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
-const AREA = 18;
+const AREA = 10;
 const speeds = { stroll: 1.2, bounce: 1.6, zoom: 3.2, wobble: 1 };
 
 export function createWorld(container) {
@@ -15,7 +15,7 @@ export function createWorld(container) {
   scene.fog = new THREE.Fog("#ffffff", 30, 70);
 
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
-  camera.position.set(0, 14, 26);
+  camera.position.set(0, 6, 14);
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.set(0, 1, 0);
@@ -133,7 +133,7 @@ export function createWorld(container) {
     armL.rotation.z = -0.5;
     armR.rotation.z = 0.5;
     const head = new THREE.Sprite(new THREE.SpriteMaterial({ map: faceTexture(url, look.crop) }));
-    head.scale.set(1.1, 1.1, 1);
+    head.scale.set(1.3, 1.3, 1);
     head.position.y = 2.55;
     const tag = label(row.name);
     tag.position.y = 3.4;

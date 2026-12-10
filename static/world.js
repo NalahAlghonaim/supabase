@@ -182,8 +182,18 @@ export function createWorld(container) {
     renderer.render(scene, camera);
   });
 
+  function remove(id) {
+    const fig = figures.get(id);
+    if (!fig) return;
+    scene.remove(fig.body);
+    figures.delete(id);
+    if (follow === id) follow = null;
+  }
+
   return {
     add,
+    remove,
+    has: id => figures.has(id),
     count: () => figures.size,
     follow(id) {
       follow = id;
@@ -194,10 +204,22 @@ export function createWorld(container) {
 }
 
 export function connect(db, world, { onCount, onFigures } = {}) {
-  function show(row) {
-    if (row.status === "failed") return;
-    world.add(row);
+  const rows = new Map();
+  let online = new Set();
+
+  function refresh() {
+    for (const row of rows.values()) {
+      const here = online.has(row.user_id) && row.status !== "failed";
+      if (here && !world.has(row.id)) world.add(row);
+      if (!here && world.has(row.id)) world.remove(row.id);
+    }
     onFigures?.(world.count());
+  }
+
+  function show(row) {
+    rows.set(row.id, row);
+    if (world.has(row.id) && online.has(row.user_id)) world.add(row);
+    refresh();
   }
 
   db.channel("world")
@@ -207,11 +229,18 @@ export function connect(db, world, { onCount, onFigures } = {}) {
     .subscribe();
 
   db.from("figures").select("*").order("created_at").then(({ data }) => {
-    for (const row of data || []) show(row);
-    onFigures?.((data || []).length);
+    for (const row of data || []) rows.set(row.id, row);
+    refresh();
   });
 
-  const room = db.channel("room", { config: { presence: { key: crypto.randomUUID() } } });
-  room.on("presence", { event: "sync" }, () => onCount?.(Object.keys(room.presenceState()).length));
-  room.subscribe(state => { if (state === "SUBSCRIBED") room.track({ at: Date.now() }); });
+  db.auth.getSession().then(({ data }) => {
+    const room = db.channel("room", { config: { presence: { key: crypto.randomUUID() } } });
+    room.on("presence", { event: "sync" }, () => {
+      const state = room.presenceState();
+      online = new Set(Object.values(state).flat().map(p => p.user_id).filter(Boolean));
+      onCount?.(Object.keys(state).length);
+      refresh();
+    });
+    room.subscribe(status => { if (status === "SUBSCRIBED") room.track({ user_id: data.session?.user.id, at: Date.now() }); });
+  });
 }

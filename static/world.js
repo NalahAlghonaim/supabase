@@ -294,41 +294,7 @@ export function createWorld(container) {
   const line = new THREE.MeshStandardMaterial({ color: "#111111" });
   const trousers = new THREE.MeshStandardMaterial({ color: "#ffffff" });
   let mine = null;
-  const collected = new Set();
-  const stars = new Map();
-  let onCollect = null;
-  const starGeo = new THREE.OctahedronGeometry(0.35);
-  const starMat = new THREE.MeshStandardMaterial({ color: "#ffc531", emissive: "#ffb000", emissiveIntensity: 0.4, metalness: 0.3, roughness: 0.3 });
 
-  function starPos(k) {
-    const r1 = Math.abs(Math.sin(k * 12.9898 + 78.233) * 43758.5453) % 1;
-    const r2 = Math.abs(Math.sin(k * 39.3468 + 11.135) * 24634.6345) % 1;
-    const a = r1 * Math.PI * 2;
-    const r = 2 + Math.sqrt(r2) * (AREA - 2);
-    return new THREE.Vector3(Math.cos(a) * r, 0.9, Math.sin(a) * r);
-  }
-
-  function refreshStars() {
-    const want = [];
-    for (let k = 0; want.length < 8 && k < 5000; k++) if (!collected.has(k)) want.push(k);
-    for (const [k, mesh] of stars) if (!want.includes(k)) { scene.remove(mesh); stars.delete(k); }
-    for (const k of want) {
-      if (stars.has(k)) continue;
-      const mesh = new THREE.Mesh(starGeo, starMat);
-      mesh.position.copy(starPos(k));
-      mesh.castShadow = true;
-      scene.add(mesh);
-      stars.set(k, mesh);
-    }
-  }
-  refreshStars();
-
-  function take(k) {
-    if (collected.has(k)) return false;
-    collected.add(k);
-    refreshStars();
-    return true;
-  }
   const input = new THREE.Vector2();
   let onMove = null;
   let lastSent = 0;
@@ -424,9 +390,6 @@ export function createWorld(container) {
   }
 
   function stepMine(fig, dt, t) {
-    for (const [k, mesh] of stars) {
-      if (mesh.position.distanceTo(new THREE.Vector3(fig.body.position.x, 0.9, fig.body.position.z)) < 0.9 && take(k)) onCollect?.(k);
-    }
     const want = new THREE.Vector3();
     if (input.lengthSq() > 0.01) {
       const forward = new THREE.Vector3();
@@ -540,7 +503,6 @@ export function createWorld(container) {
       pl.float.position.y = 11.6 + Math.sin(nowMs / 600 + pl.group.position.x) * 0.3;
       pl.group.scale.setScalar(e < 1 ? 0.01 + (1 - Math.pow(1 - e, 3)) * 1.08 - Math.sin(e * Math.PI) * 0.08 : 1);
     }
-    for (const mesh of stars.values()) { mesh.rotation.y += dt * 2; mesh.position.y = 0.9 + Math.sin(t * 3 + mesh.position.x) * 0.15; }
     if (follow && figures.has(follow)) {
       const p = figures.get(follow).body.position;
       controls.target.lerp(new THREE.Vector3(p.x, 1.5, p.z), 0.12);
@@ -569,9 +531,6 @@ export function createWorld(container) {
       if (!fig) return { x: 0, z: 0 };
       return { x: fig.body.position.x + Math.sin(fig.heading) * 5, z: fig.body.position.z + Math.cos(fig.heading) * 5 };
     },
-    onStar(fn) { onCollect = fn; },
-    take,
-    collected: () => [...collected],
     emote(id, kind) {
       const fig = figures.get(id);
       if (!fig) return;
@@ -617,7 +576,6 @@ async function pickWorld(db, wanted) {
 export async function connect(db, world, { onCount, onFigures, onWorld, onScores, wanted, name } = {}) {
   const rows = new Map();
   let online = new Set();
-  let score = 0;
   const n = await pickWorld(db, wanted);
   onWorld?.(n);
 
@@ -646,7 +604,7 @@ export async function connect(db, world, { onCount, onFigures, onWorld, onScores
   for (const row of data || []) rows.set(row.id, row);
 
   const { data: auth } = await db.auth.getSession();
-  const me = { user_id: auth.session?.user.id, name: name?.() || "", score: 0 };
+  const me = { user_id: auth.session?.user.id, name: name?.() || "" };
   const room = db.channel("world-" + n, { config: { presence: { key: crypto.randomUUID() }, broadcast: { self: false } } });
   const send = (event, payload) => room.send({ type: "broadcast", event, payload });
 
@@ -655,27 +613,15 @@ export async function connect(db, world, { onCount, onFigures, onWorld, onScores
     const people = Object.values(state).flat();
     online = new Set(people.map(p => p.user_id).filter(Boolean));
     onCount?.(Object.keys(state).length);
-    onScores?.(people.filter(p => p.score > 0).sort((a, b) => b.score - a.score).slice(0, 5));
     refresh();
   });
   room.on("broadcast", { event: "move" }, ({ payload }) => world.moved(payload));
   room.on("broadcast", { event: "emote" }, ({ payload }) => world.emote(payload.id, payload.kind));
-  room.on("broadcast", { event: "take" }, ({ payload }) => world.take(payload.k));
-  room.on("broadcast", { event: "ask" }, () => send("stars", { list: world.collected() }));
-  room.on("broadcast", { event: "stars" }, ({ payload }) => payload.list.forEach(k => world.take(k)));
   room.subscribe(status => {
     if (status !== "SUBSCRIBED") return;
     room.track(me);
-    send("ask", {});
   });
 
-  world.onStar(k => {
-    send("take", { k });
-    score += 1;
-    me.score = score;
-    me.name = name?.() || me.name;
-    room.track(me);
-  });
 
   db.channel("places-feed")
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "places" }, change => {

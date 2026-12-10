@@ -29,6 +29,18 @@ Keep everything inside a 7 by 7 footprint around 0,0 and under 9 high. Use 8 to 
 name is a short fun name for this place. If the drawing is unclear, make the closest friendly place.`;
 }
 
+const slots: [number, number][] = [];
+for (const x of [-7, 7, -21, 21, -35, 35]) for (const z of [-7, 7, -21, 21, -35, 35]) slots.push([x, z]);
+
+async function freeSlot(world: number, x: number, z: number) {
+  const { data } = await db.from("places").select("x, z").eq("world", world);
+  const taken = new Set((data ?? []).map((p) => `${Math.round(p.x)},${Math.round(p.z)}`));
+  const open = slots.filter(([sx, sz]) => !taken.has(`${sx},${sz}`));
+  if (open.length === 0) return null;
+  open.sort((a, b) => Math.hypot(a[0] - x, a[1] - z) - Math.hypot(b[0] - x, b[1] - z));
+  return open[0];
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   const token = (req.headers.get("Authorization") ?? "").replace("Bearer ", "");
@@ -43,6 +55,9 @@ Deno.serve(async (req) => {
   if (palette.length < 2) palette.push("#f4d6a0", "#c0392b", "#7fb3d5");
   const { count } = await db.from("places").select("id", { count: "exact", head: true }).eq("user_id", auth.user.id);
   if ((count ?? 0) >= 5) return reply({ error: "You have built 5 places already" }, 400);
+  const world = num(body.world, 1, 99, 1);
+  const slot = await freeSlot(world, num(body.x, -40, 40, 0), num(body.z, -40, 40, 0));
+  if (!slot) return reply({ error: "This town is full" }, 400);
 
   try {
     const response = await anthropic.messages.create({
@@ -70,12 +85,12 @@ Deno.serve(async (req) => {
     if (parts.length === 0) throw new Error("Nothing came back");
     const { data: place, error } = await db.from("places").insert({
       user_id: auth.user.id,
-      world: num(body.world, 1, 99, 1),
+      world,
       prompt: want || "drawing",
       name: String(raw.name || want || "New place").slice(0, 30),
       parts,
-      x: num(body.x, -40, 40, 0),
-      z: num(body.z, -40, 40, 0),
+      x: slot[0],
+      z: slot[1],
     }).select().single();
     if (error) throw error;
     return reply({ place });

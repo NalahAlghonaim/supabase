@@ -2,12 +2,287 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Drawing Wall</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Draw an Animal</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
 </head>
-<body style="font-family: Georgia, serif; text-align: center; padding: 60px 20px;">
-  <h1>Drawing Wall</h1>
-  <p>Draw an animal, snap it, and see if the AI can guess it.</p>
-  <p>Coming soon.</p>
+<body>
+  <main class="phone fade-in">
+    <i data-lucide="pencil" class="icon"></i>
+    <h1 class="title">Draw an animal</h1>
+    <p class="sub">Draw it on paper, snap it, and we'll guess it.</p>
+
+    <section class="card room">
+      <div class="row">
+        <i data-lucide="users" class="icon"></i>
+        <div>
+          <div id="count" class="count">0</div>
+          <div id="count-label" class="sub">people in the room</div>
+        </div>
+        <span id="live" class="chip live">Connecting</span>
+      </div>
+    </section>
+
+    <section id="name-card" class="card" hidden>
+      <div class="label">Your name</div>
+      <input id="name" class="field" maxlength="30" autocomplete="given-name" placeholder="e.g. Sara">
+      <button id="save-name" class="button">Continue</button>
+    </section>
+
+    <section id="snap-card" class="card" hidden>
+      <div id="hello" class="label"></div>
+      <label id="snap" class="button" for="photo"><i data-lucide="camera"></i>Snap your drawing</label>
+      <p id="done-all" class="status" hidden>That's all 3, thanks for playing</p>
+      <input id="photo" type="file" accept="image/*" capture="environment" hidden>
+    </section>
+
+    <section id="result-card" class="card" hidden>
+      <img id="preview" class="preview" alt="Your drawing">
+      <p id="status" class="status"></p>
+      <div id="choices"></div>
+      <div id="none-box" hidden>
+        <input id="actual" class="field" maxlength="40" placeholder="What was it? (optional)">
+        <button id="send-none" class="button">Submit</button>
+      </div>
+      <p id="error" class="error" hidden></p>
+      <button id="back" class="button ghost" hidden><i data-lucide="refresh-cw"></i>Next drawing</button>
+    </section>
+
+    <section id="mine-card" class="card" hidden>
+      <div class="label">Your drawings</div>
+      <div id="mine"></div>
+    </section>
+
+    <section class="card">
+      <div class="label">The wall</div>
+      <div id="wall" class="wall mini"><p id="empty" class="empty">No drawings yet. Be the first.</p></div>
+    </section>
+  </main>
+  <script>
+    const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    const $ = id => document.getElementById(id);
+    let user = null;
+    let mine = [];
+    let current = null;
+
+    function show(...ids) {
+      for (const id of ["name-card", "snap-card", "result-card"]) $(id).hidden = !ids.includes(id);
+    }
+
+    function nice(word) {
+      return word ? word.charAt(0).toUpperCase() + word.slice(1) : "";
+    }
+
+    function outcome(row) {
+      if (row.status === "guessing") return "Guessing…";
+      if (row.status === "failed") return "Couldn't guess this one";
+      if (row.status === "choosing") return "Which one was it?";
+      if (row.chosen_rank === 1) return "We got it first try!";
+      if (row.correct) return "Got it on guess " + row.chosen_rank;
+      return row.actual ? "We missed it. It was a " + row.actual : "We missed it";
+    }
+
+    async function signIn() {
+      const { data } = await db.auth.getSession();
+      if (data.session) return data.session.user;
+      const { data: fresh, error } = await db.auth.signInAnonymously();
+      if (error) throw error;
+      return fresh.user;
+    }
+
+    function joinRoom() {
+      const room = db.channel("room", { config: { presence: { key: crypto.randomUUID() } } });
+      room.on("presence", { event: "sync" }, () => {
+        const people = Object.keys(room.presenceState()).length;
+        $("count").textContent = people;
+        $("count-label").textContent = people === 1 ? "person in the room" : "people in the room";
+      });
+      room.subscribe(state => { if (state === "SUBSCRIBED") room.track({ joined: Date.now() }); });
+    }
+
+    const tiles = new Map();
+
+    function fillTile(tile, row) {
+      const what = tile.querySelector(".what");
+      const chip = tile.querySelector(".chip");
+      const why = tile.querySelector(".why");
+      why.hidden = !row.reason;
+      why.textContent = row.reason ? "AI saw: " + row.reason : "";
+      what.classList.toggle("pulse", row.status === "guessing");
+      chip.hidden = row.status !== "done";
+      if (row.status === "guessing") what.textContent = "Guessing…";
+      if (row.status === "failed") what.textContent = "Couldn't guess";
+      if (row.status === "choosing") what.textContent = nice(row.guesses?.[0]?.animal) + "?";
+      if (row.status === "done" && row.correct) {
+        what.textContent = nice(row.actual);
+        chip.className = "chip ok";
+        chip.textContent = "Got it, guess " + row.chosen_rank;
+      }
+      if (row.status === "done" && !row.correct) {
+        what.textContent = row.actual ? "It was a " + row.actual : "Mystery";
+        chip.className = "chip bad";
+        chip.textContent = "Missed";
+      }
+    }
+
+    function placeTile(row, fresh) {
+      if (tiles.has(row.id)) return fillTile(tiles.get(row.id), row);
+      $("empty")?.remove();
+      const tile = document.createElement("article");
+      tile.className = "tile";
+      tile.innerHTML = '<img alt=""><div class="body"><div class="who"></div><div class="what"></div><div class="why" hidden></div><span class="chip"></span></div>';
+      tile.querySelector(".who").textContent = row.name + " drew";
+      fillTile(tile, row);
+      tiles.set(row.id, tile);
+      fresh ? $("wall").prepend(tile) : $("wall").append(tile);
+      db.storage.from("drawings").createSignedUrl(row.photo_path, 3600).then(({ data }) => {
+        if (data) tile.querySelector("img").src = data.signedUrl;
+      });
+    }
+
+    async function watchWall() {
+      db.channel("wall")
+        .on("postgres_changes", { event: "*", schema: "public", table: "drawings" }, change => {
+          if (change.new?.id) placeTile(change.new, change.eventType === "INSERT");
+        })
+        .subscribe(state => {
+          const on = state === "SUBSCRIBED";
+          $("live").className = on ? "chip ok live" : "chip live";
+          $("live").textContent = on ? "Live" : "Connecting";
+        });
+      const { data } = await db.from("drawings").select("*").order("created_at", { ascending: false }).limit(60);
+      for (const row of data || []) placeTile(row, false);
+    }
+
+    async function loadMine() {
+      const { data } = await db.from("drawings").select("*").eq("user_id", user.id).order("created_at", { ascending: false });
+      mine = data || [];
+      $("mine-card").hidden = mine.length === 0;
+      $("mine").innerHTML = "";
+      for (const row of mine) {
+        const item = document.createElement("div");
+        item.className = "mine";
+        item.innerHTML = '<img alt=""><div><div class="what"></div></div>';
+        item.querySelector(".what").textContent = outcome(row);
+        if (row.status === "choosing") {
+          const open = document.createElement("button");
+          open.className = "button ghost";
+          open.textContent = "Choose";
+          open.onclick = () => openResult(row, null);
+          item.append(open);
+        }
+        $("mine").append(item);
+        db.storage.from("drawings").createSignedUrl(row.photo_path, 3600).then(({ data }) => {
+          if (data) item.querySelector("img").src = data.signedUrl;
+        });
+      }
+      const left = 3 - mine.length;
+      $("hello").textContent = "Hi " + localStorage.getItem("name") + " · " + left + " of 3 left";
+      $("snap").hidden = left <= 0;
+      $("done-all").hidden = left > 0;
+    }
+
+    function showError(err) {
+      $("error").textContent = err.message || String(err);
+      $("error").hidden = false;
+    }
+
+    function renderChoices(row) {
+      $("choices").innerHTML = "";
+      $("none-box").hidden = true;
+      if (row.status !== "choosing") return;
+      row.guesses.forEach((g, i) => {
+        const button = document.createElement("button");
+        button.className = "guess";
+        button.innerHTML = '<div class="row"><span class="name"></span><span class="pct"></span></div><div class="bar"><div></div></div>';
+        button.querySelector(".name").textContent = (i + 1) + ". " + nice(g.animal);
+        button.querySelector(".pct").textContent = g.probability + "%";
+        button.onclick = () => choose(row, i + 1);
+        $("choices").append(button);
+        requestAnimationFrame(() => button.querySelector(".bar div").style.width = g.probability + "%");
+      });
+      const none = document.createElement("button");
+      none.className = "button ghost";
+      none.textContent = "None of these";
+      none.onclick = () => { $("none-box").hidden = false; $("actual").focus(); };
+      $("choices").append(none);
+    }
+
+    function openResult(row, src) {
+      current = row;
+      show("result-card");
+      $("error").hidden = true;
+      if (src) $("preview").src = src;
+      else db.storage.from("drawings").createSignedUrl(row.photo_path, 3600).then(({ data }) => { if (data) $("preview").src = data.signedUrl; });
+      $("status").textContent = outcome(row);
+      $("status").classList.toggle("pulse", row.status === "guessing");
+      renderChoices(row);
+      $("back").hidden = row.status === "guessing" || row.status === "choosing";
+    }
+
+    async function choose(row, rank) {
+      const { error } = await db.rpc("choose_guess", { drawing_id: row.id, rank, answer: rank === 0 ? $("actual").value : null });
+      if (error) return showError(error);
+      const { data } = await db.from("drawings").select("*").eq("id", row.id).single();
+      openResult(data, null);
+      loadMine();
+    }
+
+    async function shrink(file) {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
+      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      return new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.85));
+    }
+
+    async function send(file) {
+      const id = crypto.randomUUID();
+      const path = user.id + "/" + id + ".jpg";
+      openResult({ id, photo_path: path, status: "guessing" }, URL.createObjectURL(file));
+      try {
+        const image = await shrink(file);
+        const upload = await db.storage.from("drawings").upload(path, image, { contentType: "image/jpeg" });
+        if (upload.error) throw upload.error;
+        const insert = await db.from("drawings").insert({ id, name: localStorage.getItem("name"), photo_path: path });
+        if (insert.error) throw insert.error;
+        loadMine();
+        const { error } = await db.functions.invoke("guess-animal", { body: { id } });
+        const { data: row } = await db.from("drawings").select("*").eq("id", id).single();
+        openResult(row || { id, photo_path: path, status: "failed" }, null);
+        if (error && (!row || row.status === "failed")) showError(error);
+      } catch (err) {
+        openResult({ id, photo_path: path, status: "failed" }, null);
+        showError(err);
+      }
+      loadMine();
+    }
+
+    $("save-name").onclick = () => {
+      const name = $("name").value.trim();
+      if (!name) return $("name").focus();
+      localStorage.setItem("name", name);
+      show("snap-card");
+      loadMine();
+    };
+    $("photo").onchange = e => { if (e.target.files[0]) send(e.target.files[0]); e.target.value = ""; };
+    $("send-none").onclick = () => choose(current, 0);
+    $("back").onclick = () => show("snap-card");
+
+    lucide.createIcons();
+    signIn().then(u => {
+      user = u;
+      joinRoom();
+      watchWall();
+      if (localStorage.getItem("name")) { show("snap-card"); loadMine(); }
+      else show("name-card");
+    }).catch(err => { show("name-card"); $("save-name").disabled = true; $("save-name").textContent = "Can't connect: " + err.message; });
+  </script>
 </body>
 </html>

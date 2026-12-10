@@ -93,3 +93,7 @@ body { background: var(--bg); color: var(--text); font-family: -apple-system, Bl
 .overlay { position: fixed; inset: 0; background: var(--bg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; z-index: 10; }
 .overlay .qr-box svg { width: 52vh; height: 52vh; }
 .overlay .title { font-size: 56px; margin: 0; }
+.room .live { margin-left: auto; }
+.wall.mini { grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.wall.mini .tile .what { font-size: 18px; }
+.wall.mini .tile .body { padding: 10px; }

@@ -569,6 +569,14 @@ export function createWorld(container) {
     setInput(x, y) { input.set(x, y); },
     addPlace,
     setHearts,
+    focusPlace(id) {
+      const pl = places.get(id);
+      if (!pl) return;
+      follow = null;
+      const p = pl.group.position;
+      controls.target.set(p.x, 3, p.z);
+      camera.position.set(p.x + 8, 10, p.z + 14);
+    },
     onNear(fn) { onNear = fn; },
     spotAhead() {
       const fig = figures.get(mine);
@@ -617,7 +625,7 @@ async function pickWorld(db, wanted) {
   return 1;
 }
 
-export async function connect(db, world, { onCount, onFigures, onWorld, onScores, wanted, name } = {}) {
+export async function connect(db, world, { onCount, onFigures, onWorld, onBoard, wanted, name } = {}) {
   const rows = new Map();
   let online = new Set();
   const n = await pickWorld(db, wanted);
@@ -669,17 +677,30 @@ export async function connect(db, world, { onCount, onFigures, onWorld, onScores
 
   db.channel("places-feed")
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "places" }, change => {
-      if (change.new?.world === n) world.addPlace(change.new, ownerOf(change.new.user_id));
+      if (change.new?.world === n) { placeRows.set(change.new.id, change.new); world.addPlace(change.new, ownerOf(change.new.user_id)); board(); }
     })
     .subscribe();
   function ownerOf(userId) {
     const fig = [...rows.values()].find(r => r.user_id === userId);
     return fig ? { svg: fig.look?.svg, name: fig.name } : null;
   }
-  db.from("places").select("*").eq("world", n).then(({ data }) => (data || []).forEach(p => world.addPlace(p, ownerOf(p.user_id))));
+  db.from("places").select("*").eq("world", n).then(({ data }) => { (data || []).forEach(p => { placeRows.set(p.id, p); world.addPlace(p, ownerOf(p.user_id)); }); board(); });
 
   const heartCount = new Map();
-  const bump = id => { heartCount.set(id, (heartCount.get(id) || 0) + 1); world.setHearts(id, heartCount.get(id)); };
+  const placeRows = new Map();
+  let boardTimer = null;
+  function board() {
+    clearTimeout(boardTimer);
+    boardTimer = setTimeout(() => {
+      const list = [...placeRows.values()]
+        .map(p => ({ id: p.id, name: p.name, owner: ownerOf(p.user_id)?.name || "", count: heartCount.get(p.id) || 0 }))
+        .filter(p => p.count > 0)
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 5);
+      onBoard?.(list);
+    }, 150);
+  }
+  const bump = id => { heartCount.set(id, (heartCount.get(id) || 0) + 1); world.setHearts(id, heartCount.get(id)); board(); };
   db.from("hearts").select("place_id").then(({ data }) => (data || []).forEach(h => bump(h.place_id)));
   db.channel("hearts-feed")
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "hearts" }, change => bump(change.new.place_id))

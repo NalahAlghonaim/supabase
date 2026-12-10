@@ -60,3 +60,11 @@ button:disabled { opacity: .6; }
 .sw { aspect-ratio: 1; border-radius: 50%; border: 1px solid #ddd; cursor: pointer; padding: 0; }
 .love { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(max(env(safe-area-inset-bottom), 12px) + 120px); border: 0; border-radius: 99px; padding: 14px 24px; background: #ff4d6d; color: #fff; font-size: 17px; font-weight: 700; font-family: inherit; box-shadow: 0 8px 24px rgba(255, 77, 109, .35); z-index: 4; cursor: pointer; }
 .love:disabled { opacity: 1; background: #ffb3c1; }
+.board { position: fixed; top: calc(max(env(safe-area-inset-top), 14px) + 48px); left: 14px; background: rgba(255, 255, 255, .94); border-radius: 16px; padding: 10px 12px; min-width: 170px; max-width: 240px; box-shadow: 0 4px 16px rgba(0, 0, 0, .1); z-index: 3; }
+.board ol { list-style: none; padding: 0; margin-top: 6px; }
+.board button { display: grid; grid-template-columns: 1fr auto; width: 100%; text-align: left; border: 0; background: none; padding: 6px 4px; border-radius: 10px; font-family: inherit; cursor: pointer; }
+.board button:hover { background: #f4f4f4; }
+.board .pn { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board .po { grid-row: 2; font-size: 12px; color: #888; }
+.board b { grid-row: 1 / 3; grid-column: 2; align-self: center; color: #ff4d6d; margin-left: 10px; }
+.hud.big ~ .board, .board:has(+ .hud.big) { top: 90px; left: 32px; }

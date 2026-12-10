@@ -12,6 +12,7 @@
 </head>
 <body>
   <div id="world" class="world"></div>
+  <div id="board" class="board" hidden><div class="label">Most loved</div><ol id="top"></ol></div>
 
   <header class="hud">
     <span class="pill"><b id="count">0</b> online</span>
@@ -333,6 +334,19 @@
         onCount: n => $("count").textContent = n,
         onFigures: n => $("figs").textContent = n,
         onWorld: n => $("wnum").textContent = n,
+        onBoard: list => {
+          $("board").hidden = list.length === 0;
+          $("top").innerHTML = "";
+          for (const p of list) {
+            const li = document.createElement("li");
+            li.innerHTML = "<button><span class='pn'></span><span class='po'></span><b></b></button>";
+            li.querySelector(".pn").textContent = p.name;
+            li.querySelector(".po").textContent = p.owner ? "by " + p.owner : "";
+            li.querySelector("b").textContent = "\u2665 " + p.count;
+            li.querySelector("button").onclick = () => world.focusPlace(p.id);
+            $("top").append(li);
+          }
+        },
         name: () => localStorage.getItem("name"),
       }));
       const { data: mine } = await db.from("figures").select("*").eq("user_id", user.id).maybeSingle();

@@ -11,8 +11,20 @@ export function createWorld(container) {
   container.append(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color("#ffffff");
-  scene.fog = new THREE.Fog("#ffffff", 30, 70);
+  const skyCanvas = document.createElement("canvas");
+  skyCanvas.width = 2;
+  skyCanvas.height = 256;
+  const sky = skyCanvas.getContext("2d");
+  const grad = sky.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, "#3a8dff");
+  grad.addColorStop(0.55, "#8fd3ff");
+  grad.addColorStop(1, "#e8f7ff");
+  sky.fillStyle = grad;
+  sky.fillRect(0, 0, 2, 256);
+  const skyTexture = new THREE.CanvasTexture(skyCanvas);
+  skyTexture.colorSpace = THREE.SRGBColorSpace;
+  scene.background = skyTexture;
+  scene.fog = new THREE.Fog("#d6f0ff", 45, 110);
 
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
   camera.position.set(0, 6, 14);
@@ -37,22 +49,57 @@ export function createWorld(container) {
   ground.receiveShadow = true;
   scene.add(ground);
 
-  const roadMat = new THREE.MeshStandardMaterial({ color: "#e4e4e4" });
-  const lineMat = new THREE.MeshStandardMaterial({ color: "#ffffff" });
-  for (const c of [-14, 0, 14]) {
-    for (const along of ["x", "z"]) {
-      const road = new THREE.Mesh(new THREE.PlaneGeometry(along === "x" ? 70 : 3, along === "x" ? 3 : 70), roadMat);
-      road.rotation.x = -Math.PI / 2;
-      road.position.set(along === "x" ? 0 : c, 0.01, along === "x" ? c : 0);
-      road.receiveShadow = true;
-      scene.add(road);
-      for (let k = -32; k <= 32; k += 4) {
-        const dash = new THREE.Mesh(new THREE.PlaneGeometry(along === "x" ? 1.6 : 0.15, along === "x" ? 0.15 : 1.6), lineMat);
-        dash.rotation.x = -Math.PI / 2;
-        dash.position.set(along === "x" ? k : c, 0.02, along === "x" ? c : k);
-        scene.add(dash);
-      }
+  const roadMat = new THREE.MeshStandardMaterial({ color: "#45454f", roughness: 0.9 });
+  const yellowMat = new THREE.MeshStandardMaterial({ color: "#ffd23f" });
+  const whiteMat = new THREE.MeshStandardMaterial({ color: "#ffffff" });
+  function flat(w, d, mat, x, y, z) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x, y, z);
+    m.receiveShadow = true;
+    scene.add(m);
+    return m;
+  }
+  const lanes = [-14, 0, 14];
+  for (const c of lanes) {
+    flat(80, 3.4, roadMat, 0, 0.01, c);
+    flat(3.4, 80, roadMat, c, 0.012, 0);
+    for (const e of [-1.55, 1.55]) {
+      flat(80, 0.1, whiteMat, 0, 0.02, c + e);
+      flat(0.1, 80, whiteMat, c + e, 0.022, 0);
     }
+    for (let k = -38; k <= 38; k += 3) {
+      if (lanes.some(l => Math.abs(l - k) < 2.6)) continue;
+      flat(1.4, 0.16, yellowMat, k, 0.025, c);
+      flat(0.16, 1.4, yellowMat, c, 0.027, k);
+    }
+  }
+  for (const x of lanes) for (const z of lanes) {
+    for (let i = -1.2; i <= 1.2; i += 0.6) {
+      flat(0.35, 1.2, whiteMat, x + i, 0.03, z - 2.4);
+      flat(0.35, 1.2, whiteMat, x + i, 0.03, z + 2.4);
+      flat(1.2, 0.35, whiteMat, x - 2.4, 0.03, z + i);
+      flat(1.2, 0.35, whiteMat, x + 2.4, 0.03, z + i);
+    }
+  }
+
+  const clouds = [];
+  const cloudMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1, flatShading: true });
+  const puff = new THREE.IcosahedronGeometry(1, 0);
+  for (let i = 0; i < 14; i++) {
+    const cloud = new THREE.Group();
+    const n = 3 + Math.floor(Math.random() * 3);
+    for (let k = 0; k < n; k++) {
+      const m = new THREE.Mesh(puff, cloudMat);
+      const sz = 1.6 + Math.random() * 1.6;
+      m.scale.set(sz * 1.3, sz, sz);
+      m.position.set(k * 1.9 - n, Math.random() * 0.8, Math.random() * 1.2);
+      cloud.add(m);
+    }
+    cloud.position.set(Math.random() * 120 - 60, 18 + Math.random() * 10, Math.random() * 120 - 60);
+    cloud.userData.speed = 0.6 + Math.random() * 0.8;
+    scene.add(cloud);
+    clouds.push(cloud);
   }
 
   const places = new Map();
@@ -401,6 +448,10 @@ export function createWorld(container) {
     const t = clock.elapsedTime;
     for (const fig of figures.values()) step(fig, dt, t);
     collide();
+    for (const cloud of clouds) {
+      cloud.position.x += cloud.userData.speed * dt;
+      if (cloud.position.x > 70) cloud.position.x = -70;
+    }
     const nowMs = performance.now();
     for (const pl of places.values()) {
       const e = Math.min(1, (nowMs - pl.born) / 900);

@@ -45,6 +45,7 @@ export function createWorld(container) {
     const { clientWidth: w, clientHeight: h } = container;
     renderer.setSize(w, h);
     camera.aspect = w / h;
+    camera.fov = w < h ? 80 : 50;
     camera.updateProjectionMatrix();
   }
   addEventListener("resize", resize);

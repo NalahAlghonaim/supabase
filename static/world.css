@@ -47,3 +47,12 @@ html, body { height: 100%; overflow: hidden; background: #fff; color: #1d1d1f; f
 .small.build { background: #ffc531; color: #1d1d1f; }
 #build-sheet { z-index: 5; }
 button:disabled { opacity: .6; }
+#build-sheet { max-height: calc(100% - 24px); overflow-y: auto; }
+.draw { display: block; width: 100%; aspect-ratio: 1; max-height: 42vh; object-fit: contain; margin-top: 12px; border: 1px solid #ddd; border-radius: 16px; touch-action: none; background: #fff; }
+.palettes { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-top: 12px; }
+.pal { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 4px; border: 2px solid transparent; border-radius: 10px; background: #f4f4f4; cursor: pointer; }
+.pal i { display: block; aspect-ratio: 1; border-radius: 4px; }
+.pal.on { border-color: #1d1d1f; }
+.row2 { display: flex; gap: 8px; }
+.row2 .button { flex: 1; }
+.linkish { display: block; margin: 10px auto 0; border: 0; background: none; color: #6e6e73; font-size: 14px; font-family: inherit; }

@@ -541,9 +541,9 @@ export async function connect(db, world, { onCount, onFigures, onWorld, onScores
   refresh();
   return {
     world: n,
-    async build(prompt) {
+    async build(what) {
       const spot = world.spotAhead();
-      const { data, error } = await db.functions.invoke("build-place", { body: { prompt, world: n, ...spot } });
+      const { data, error } = await db.functions.invoke("build-place", { body: { ...what, world: n, ...spot } });
       if (error || !data?.place) {
         let msg = "Couldn't build that, try something else";
         try { msg = (await error.context.json()).error || msg; } catch {}

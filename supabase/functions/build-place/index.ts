@@ -20,12 +20,13 @@ function num(v: unknown, lo: number, hi: number, fallback: number) {
   return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : fallback;
 }
 
-function prompt(want: string) {
-  return `Design a small, charming low poly 3D model of: "${want}". It sits in a toy town where people are about 3 units tall.
-Reply with JSON only, like {"name":"Rosie's Bakery","parts":[{"shape":"box","x":0,"y":1.5,"z":0,"w":5,"h":3,"d":4,"color":"#f4d6a0"},{"shape":"cone","x":0,"y":4,"z":0,"w":6,"h":2,"d":6,"color":"#c0392b"}]}.
+function prompt(want: string, palette: string[]) {
+  return `This is a quick 2D drawing of a building or place someone wants in a toy town${want ? ` (they call it "${want}")` : ""}. Turn it into a small, charming low poly 3D model that keeps the shape and features of their drawing. People in the town are about 3 units tall.
+Use only these colours, plus white #ffffff and dark #2b2b2b for small details: ${palette.join(", ")}.
+Reply with JSON only, like {"name":"Rosie's Bakery","parts":[{"shape":"box","x":0,"y":1.5,"z":0,"w":5,"h":3,"d":4,"color":"${palette[0]}"},{"shape":"cone","x":0,"y":4,"z":0,"w":6,"h":2,"d":6,"color":"${palette[1]}"}]}.
 shape is box, cylinder, cone or sphere. x, y, z are the centre of the part, with y = 0 the ground. w, h, d are width, height and depth (for cylinder, cone and sphere, w is the diameter).
-Keep everything inside a 7 by 7 footprint around 0,0 and under 9 high. Use 8 to 25 parts: walls, roof, door, windows, signs and small details that make it recognisable. Use cheerful colours.
-name is a short fun name for this place. If the request is not a place or object that fits in a town, make the closest friendly place instead.`;
+Keep everything inside a 7 by 7 footprint around 0,0 and under 9 high. Use 8 to 25 parts: walls, roof, door, windows and the details from the drawing.
+name is a short fun name for this place. If the drawing is unclear, make the closest friendly place.`;
 }
 
 Deno.serve(async (req) => {
@@ -36,7 +37,10 @@ Deno.serve(async (req) => {
 
   const body = await req.json();
   const want = String(body.prompt ?? "").trim().slice(0, 60);
-  if (!want) return reply({ error: "Say what to build" }, 400);
+  const image = typeof body.image === "string" && body.image.length < 2_000_000 ? body.image : "";
+  if (!image) return reply({ error: "Draw something first" }, 400);
+  const palette = (Array.isArray(body.palette) ? body.palette : []).filter((c: unknown) => /^#[0-9a-f]{6}$/i.test(String(c))).slice(0, 6);
+  if (palette.length < 2) palette.push("#f4d6a0", "#c0392b", "#7fb3d5");
   const { count } = await db.from("places").select("id", { count: "exact", head: true }).eq("user_id", auth.user.id);
   if ((count ?? 0) >= 5) return reply({ error: "You have built 5 places already" }, 400);
 
@@ -45,7 +49,13 @@ Deno.serve(async (req) => {
       model: "claude-opus-5-5",
       max_tokens: 4000,
       output_config: { effort: "low" },
-      messages: [{ role: "user", content: prompt(want) }],
+      messages: [{
+        role: "user",
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/jpeg", data: image } },
+          { type: "text", text: prompt(want, palette) },
+        ],
+      }],
     });
     const text = response.content.filter((b) => b.type === "text").map((b) => b.text).join("");
     const match = text.match(/\{[\s\S]*\}/);
@@ -61,8 +71,8 @@ Deno.serve(async (req) => {
     const { data: place, error } = await db.from("places").insert({
       user_id: auth.user.id,
       world: num(body.world, 1, 99, 1),
-      prompt: want,
-      name: String(raw.name ?? want).slice(0, 30),
+      prompt: want || "drawing",
+      name: String(raw.name || want || "New place").slice(0, 30),
       parts,
       x: num(body.x, -40, 40, 0),
       z: num(body.z, -40, 40, 0),

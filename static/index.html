@@ -27,7 +27,7 @@
     <button data-emote="jump" class="small">Jump</button>
     <button data-emote="wave" class="small">Wave</button>
     <button data-emote="dance" class="small">Dance</button>
-    <button id="build-open" class="small build">Build a place</button>
+    <button id="build-open" class="small build">Draw a place</button>
     <span class="keys">Move with WASD, space to jump, 2 wave, 3 dance</span>
   </div>
 
@@ -53,11 +53,15 @@
   </section>
 
   <section id="build-sheet" class="sheet" hidden>
-    <h1>Build a place</h1>
-    <p class="sub">Say what to build and it appears in front of you. Hospital, bakery, your house, a castle.</p>
-    <input id="build-what" class="field" maxlength="60" placeholder="A cosy bakery">
-    <button id="build-go" class="button">Build it</button>
-    <button id="build-close" class="button ghost">Cancel</button>
+    <h1>Draw a place</h1>
+    <canvas id="pad-draw" class="draw" width="600" height="600"></canvas>
+    <div class="palettes" id="palettes"></div>
+    <input id="build-what" class="field" maxlength="60" placeholder="What is it? (optional)">
+    <div class="row2">
+      <button id="build-clear" class="button ghost">Clear</button>
+      <button id="build-go" class="button">Build it</button>
+    </div>
+    <button id="build-close" class="linkish">Cancel</button>
     <p id="build-error" class="error" hidden></p>
   </section>
 
@@ -89,7 +93,7 @@
       myId = row.id;
       $("sheet").hidden = true;
       $("me").hidden = false;
-      $("vibe").textContent = row.look?.vibe ? row.name + ", " + row.look.vibe : row.name;
+      $("vibe").textContent = row.name;
       $("shirt-pick").hidden = false;
       $("pad").hidden = false;
       $("emotes").hidden = false;
@@ -110,22 +114,76 @@
       }
     }
 
-    $("build-open").onclick = () => { $("build-sheet").hidden = false; $("me").hidden = true; $("build-what").focus(); };
-    $("build-close").onclick = () => { $("build-sheet").hidden = true; $("me").hidden = false; };
-    $("build-what").onkeydown = e => { if (e.key === "Enter") $("build-go").click(); };
+    const palettes = [
+      ["#f4d6a0", "#c0392b", "#7fb3d5", "#5e8c4a"],
+      ["#ffd1dc", "#b5ead7", "#c7ceea", "#ffdac1"],
+      ["#2c3e50", "#e67e22", "#ecf0f1", "#95a5a6"],
+      ["#e63946", "#f1c453", "#2a9d8f", "#264653"],
+      ["#8d6e63", "#a5d6a7", "#fff3e0", "#6d4c41"],
+      ["#7b2cbf", "#ff6d00", "#00b4d8", "#ffd60a"],
+    ];
+    let palette = palettes[0];
+    palettes.forEach((p, i) => {
+      const b = document.createElement("button");
+      b.className = "pal" + (i === 0 ? " on" : "");
+      b.innerHTML = p.map(c => '<i style="background:' + c + '"></i>').join("");
+      b.onclick = () => {
+        palette = p;
+        document.querySelectorAll(".pal").forEach(x => x.classList.remove("on"));
+        b.classList.add("on");
+      };
+      $("palettes").append(b);
+    });
+
+    const cv = $("pad-draw");
+    const pen = cv.getContext("2d");
+    let drawn = false;
+    function clearPad() {
+      pen.fillStyle = "#fff";
+      pen.fillRect(0, 0, 600, 600);
+      drawn = false;
+    }
+    clearPad();
+    let last = null;
+    function at(e) {
+      const r = cv.getBoundingClientRect();
+      return { x: (e.clientX - r.left) / r.width * 600, y: (e.clientY - r.top) / r.height * 600 };
+    }
+    cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); last = at(e); e.preventDefault(); });
+    cv.addEventListener("pointermove", e => {
+      if (!last) return;
+      const p = at(e);
+      pen.strokeStyle = "#111";
+      pen.lineWidth = 8;
+      pen.lineCap = pen.lineJoin = "round";
+      pen.beginPath();
+      pen.moveTo(last.x, last.y);
+      pen.lineTo(p.x, p.y);
+      pen.stroke();
+      last = p;
+      drawn = true;
+    });
+    cv.addEventListener("pointerup", () => last = null);
+    $("build-clear").onclick = clearPad;
+
+    function closeBuild() { $("build-sheet").hidden = true; $("me").hidden = false; $("emotes").hidden = false; }
+    $("build-open").onclick = () => { $("build-sheet").hidden = false; $("me").hidden = true; $("emotes").hidden = true; $("build-error").hidden = true; };
+    $("build-close").onclick = closeBuild;
     $("build-go").onclick = async () => {
-      const what = $("build-what").value.trim();
-      if (!what) return $("build-what").focus();
+      if (!drawn) { $("build-error").textContent = "Draw something first"; $("build-error").hidden = false; return; }
       $("build-error").hidden = true;
       $("build-go").disabled = true;
       $("build-go").textContent = "Building…";
       try {
         const link = await waitForRoom;
-        await link.build(what);
+        const image = cv.toDataURL("image/jpeg", 0.8).split(",")[1];
+        closeBuild();
+        await link.build({ prompt: $("build-what").value.trim(), image, palette });
         $("build-what").value = "";
-        $("build-sheet").hidden = true;
-        $("me").hidden = false;
+        clearPad();
       } catch (err) {
+        $("build-sheet").hidden = false;
+        $("me").hidden = true;
         $("build-error").textContent = err.message;
         $("build-error").hidden = false;
       }

@@ -170,7 +170,7 @@ export function createWorld(container) {
     body.add(torso, neck, legL, legR, armL, armR, head, tag);
     body.position.copy(randomSpot());
     scene.add(body);
-    return { emote: null, id: row.id, row, body, legL, legR, armL, armR, head, look, target: randomSpot(), phase: Math.random() * 10, pause: 0, remoteUntil: 0, remotePos: null };
+    return { emote: null, jumpAt: 0, vel: new THREE.Vector3(), heading: 0, walkAmt: 0, stride: 0, id: row.id, row, body, legL, legR, armL, armR, head, look, target: randomSpot(), phase: Math.random() * 10, pause: 0, remoteUntil: 0, remotePos: null };
   }
 
   function add(row) {
@@ -181,113 +181,159 @@ export function createWorld(container) {
       fig.body.position.copy(old.body.position);
       fig.remoteUntil = old.remoteUntil;
       fig.remotePos = old.remotePos;
+      fig.remoteRot = old.remoteRot;
+      fig.remoteSpeed = old.remoteSpeed;
+      fig.heading = old.heading;
     }
     figures.set(row.id, fig);
     return fig;
   }
 
-  function animate(fig, moving, speed, t) {
-    const swing = moving ? Math.sin(t * speed * 5 + fig.phase) : 0;
+  function turn(fig, angle, dt) {
+    let d = angle - fig.heading;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    fig.heading += d * Math.min(1, dt * 12);
+  }
+
+  function pose(fig, speed, dt, t) {
+    fig.walkAmt += ((speed > 0.2 ? 1 : 0) - fig.walkAmt) * Math.min(1, dt * 10);
+    fig.stride += speed * dt * 3.2;
+    const swing = Math.sin(fig.stride + fig.phase) * fig.walkAmt;
     fig.legL.rotation.x = swing * 0.7;
     fig.legR.rotation.x = -swing * 0.7;
     fig.armL.rotation.x = -swing * 0.6;
     fig.armR.rotation.x = swing * 0.6;
-    fig.body.position.y = fig.look.walk === "bounce" ? Math.abs(swing) * 0.35 : 0;
+    fig.armL.rotation.z = -0.35;
+    fig.armR.rotation.z = 0.35;
+    let y = fig.look.walk === "bounce" ? Math.abs(swing) * 0.3 : 0;
+    let spin = 0;
     fig.body.rotation.z = fig.look.walk === "wobble" ? swing * 0.15 : 0;
-  }
-
-  function doEmote(fig, t) {
-    if (!fig.emote) return false;
-    const left = fig.emote.until - performance.now();
-    if (left <= 0) { fig.emote = null; fig.body.position.y = 0; return false; }
-    const k = fig.emote.kind;
-    const e = (1600 - left) / 1600;
-    fig.legL.rotation.x = fig.legR.rotation.x = 0;
-    if (k === "jump") {
-      fig.body.position.y = Math.max(0, Math.sin(e * Math.PI * 2)) * 1.4;
-      fig.armL.rotation.x = fig.armR.rotation.x = -2.6 * Math.sin(e * Math.PI);
+    const now = performance.now();
+    if (fig.jumpAt) {
+      const e = (now - fig.jumpAt) / 700;
+      if (e >= 1) fig.jumpAt = 0;
+      else {
+        y += Math.sin(e * Math.PI) * 1.3;
+        fig.legL.rotation.x = 0.5;
+        fig.legR.rotation.x = -0.3;
+        fig.armL.rotation.z = -2.4;
+        fig.armR.rotation.z = 2.4;
+      }
     }
-    if (k === "wave") {
+    if (fig.emote && fig.emote.until < now) fig.emote = null;
+    if (fig.emote?.kind === "wave") {
       fig.armR.rotation.x = 0;
       fig.armR.rotation.z = 2.6 + Math.sin(t * 14) * 0.4;
     }
-    if (k === "dance") {
-      fig.body.rotation.y += 0.25;
-      fig.body.position.y = Math.abs(Math.sin(t * 10)) * 0.3;
+    if (fig.emote?.kind === "dance") {
+      spin = (fig.emote.until - now) / 1600 * Math.PI * 4;
+      y += Math.abs(Math.sin(t * 10)) * 0.3;
       fig.armL.rotation.z = -2.4 + Math.sin(t * 10) * 0.5;
       fig.armR.rotation.z = 2.4 - Math.sin(t * 10) * 0.5;
     }
-    return true;
+    fig.body.position.y = y;
+    fig.body.rotation.y = fig.heading + spin;
   }
 
   function stepMine(fig, dt, t) {
     for (const [k, mesh] of stars) {
       if (mesh.position.distanceTo(new THREE.Vector3(fig.body.position.x, 0.9, fig.body.position.z)) < 0.9 && take(k)) onCollect?.(k);
     }
-    const moving = input.lengthSq() > 0.01;
-    if (moving) {
+    const want = new THREE.Vector3();
+    if (input.lengthSq() > 0.01) {
       const forward = new THREE.Vector3();
       camera.getWorldDirection(forward);
       forward.y = 0;
       forward.normalize();
       const right = new THREE.Vector3(-forward.z, 0, forward.x);
-      const dir = forward.multiplyScalar(-input.y).add(right.multiplyScalar(input.x));
-      if (dir.lengthSq() > 1) dir.normalize();
-      fig.body.position.addScaledVector(dir, 4 * dt);
-      const r = Math.hypot(fig.body.position.x, fig.body.position.z);
-      if (r > 40) fig.body.position.multiplyScalar(40 / r);
-      fig.body.rotation.y = Math.atan2(dir.x, dir.z);
+      want.copy(forward.multiplyScalar(-input.y).add(right.multiplyScalar(input.x)));
+      if (want.lengthSq() > 1) want.normalize();
+      want.multiplyScalar(4.5);
     }
-    animate(fig, moving, 3, t);
+    fig.vel.lerp(want, 1 - Math.exp(-dt * 10));
+    fig.body.position.addScaledVector(fig.vel, dt);
+    const r = Math.hypot(fig.body.position.x, fig.body.position.z);
+    if (r > 40) { fig.body.position.x *= 40 / r; fig.body.position.z *= 40 / r; }
+    const speed = fig.vel.length();
+    if (speed > 0.3) turn(fig, Math.atan2(fig.vel.x, fig.vel.z), dt);
+    pose(fig, speed, dt, t);
     const now = performance.now();
-    if (onMove && now - lastSent > 100) {
+    if (onMove && now - lastSent > (speed > 0.05 || fig.jumpAt ? 80 : 1000)) {
       lastSent = now;
-      onMove({ id: fig.id, x: fig.body.position.x, z: fig.body.position.z, r: fig.body.rotation.y, m: moving });
+      onMove({ id: fig.id, x: fig.body.position.x, z: fig.body.position.z, r: fig.heading, s: speed });
     }
   }
 
   function stepRemote(fig, dt, t) {
+    const before = fig.body.position.clone();
     const to = fig.remotePos.clone().sub(fig.body.position);
     to.y = 0;
-    fig.body.position.addScaledVector(to, Math.min(1, dt * 8));
-    fig.body.rotation.y = fig.remoteRot;
-    animate(fig, fig.remoteMoving, 3, t);
+    fig.body.position.x += to.x * Math.min(1, dt * 10);
+    fig.body.position.z += to.z * Math.min(1, dt * 10);
+    turn(fig, fig.remoteRot, dt);
+    pose(fig, fig.remoteSpeed ?? 0, dt, t);
+    fig.body.position.y = fig.body.position.y;
+    return before;
   }
 
-  function step(fig, dt, t) {
-    fig.armR.rotation.z = 0.35;
-    fig.armL.rotation.z = -0.35;
-    if (doEmote(fig, t)) return;
-    if (fig.id === mine) return stepMine(fig, dt, t);
-    if (fig.remoteUntil > performance.now()) return stepRemote(fig, dt, t);
+  function stepWander(fig, dt, t) {
     const speed = speeds[fig.look.walk] || 1.2;
     const to = fig.target.clone().sub(fig.body.position);
     to.y = 0;
-    if (fig.pause > 0) {
-      fig.pause -= dt;
-      animate(fig, false, speed, t);
-      fig.armL.rotation.x = Math.sin(t * 6 + fig.phase) * 0.6;
-      return;
-    }
-    if (to.length() < 0.3) {
+    let want = new THREE.Vector3();
+    if (fig.pause > 0) fig.pause -= dt;
+    else if (to.length() < 0.4) {
       fig.target = randomSpot();
       fig.pause = Math.random() < 0.4 ? 1 + Math.random() * 2 : 0;
-      return;
+    } else want = to.normalize().multiplyScalar(speed);
+    fig.vel.lerp(want, 1 - Math.exp(-dt * 6));
+    fig.body.position.addScaledVector(fig.vel, dt);
+    const v = fig.vel.length();
+    if (v > 0.2) turn(fig, Math.atan2(fig.vel.x, fig.vel.z), dt);
+    pose(fig, v, dt, t);
+  }
+
+  function step(fig, dt, t) {
+    if (fig.id === mine) return stepMine(fig, dt, t);
+    if (fig.remoteUntil > performance.now()) return stepRemote(fig, dt, t);
+    stepWander(fig, dt, t);
+  }
+
+  function collide() {
+    const list = [...figures.values()];
+    const now = performance.now();
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i], b = list[j];
+        const dx = b.body.position.x - a.body.position.x;
+        const dz = b.body.position.z - a.body.position.z;
+        const d = Math.hypot(dx, dz);
+        const min = 0.8;
+        if (d >= min) continue;
+        const nx = d > 0.001 ? dx / d : 1, nz = d > 0.001 ? dz / d : 0;
+        const overlap = min - d;
+        const aFixed = a.id !== mine && a.remoteUntil > now;
+        const bFixed = b.id !== mine && b.remoteUntil > now;
+        if (aFixed && bFixed) continue;
+        const shareA = aFixed ? 0 : bFixed ? 1 : 0.5;
+        const shareB = 1 - shareA;
+        a.body.position.x -= nx * overlap * shareA;
+        a.body.position.z -= nz * overlap * shareA;
+        b.body.position.x += nx * overlap * shareB;
+        b.body.position.z += nz * overlap * shareB;
+      }
     }
-    to.normalize();
-    fig.body.position.addScaledVector(to, speed * dt);
-    fig.body.rotation.y = Math.atan2(to.x, to.z);
-    animate(fig, true, speed, t);
   }
 
   renderer.setAnimationLoop(() => {
     const dt = Math.min(clock.getDelta(), 0.05);
     const t = clock.elapsedTime;
     for (const fig of figures.values()) step(fig, dt, t);
+    collide();
     for (const mesh of stars.values()) { mesh.rotation.y += dt * 2; mesh.position.y = 0.9 + Math.sin(t * 3 + mesh.position.x) * 0.15; }
     if (follow && figures.has(follow)) {
       const p = figures.get(follow).body.position;
-      controls.target.lerp(new THREE.Vector3(p.x, 1.5, p.z), 0.08);
+      controls.target.lerp(new THREE.Vector3(p.x, 1.5, p.z), 0.12);
     }
     controls.update();
     renderer.render(scene, camera);
@@ -312,16 +358,18 @@ export function createWorld(container) {
     collected: () => [...collected],
     emote(id, kind) {
       const fig = figures.get(id);
-      if (fig) fig.emote = { kind, until: performance.now() + 1600 };
+      if (!fig) return;
+      if (kind === "jump") fig.jumpAt = fig.jumpAt || performance.now();
+      else fig.emote = { kind, until: performance.now() + 1600 };
     },
     control(id, send) { mine = id; onMove = send; },
-    moved({ id, x, z, r, m }) {
+    moved({ id, x, z, r, s }) {
       const fig = figures.get(id);
       if (!fig || id === mine) return;
       fig.remotePos = new THREE.Vector3(x, 0, z);
       fig.remoteRot = r;
-      fig.remoteMoving = m;
-      fig.remoteUntil = performance.now() + (m ? 4000 : 8000);
+      fig.remoteSpeed = s;
+      fig.remoteUntil = performance.now() + 30000;
     },
     follow(id) {
       follow = id;

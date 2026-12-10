@@ -24,7 +24,7 @@ export function createWorld(container) {
   const skyTexture = new THREE.CanvasTexture(skyCanvas);
   skyTexture.colorSpace = THREE.SRGBColorSpace;
   scene.background = skyTexture;
-  scene.fog = new THREE.Fog("#d6f0ff", 60, 140);
+  scene.fog = new THREE.Fog("#cfeee0", 70, 170);
 
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
   camera.position.set(0, 6, 14);
@@ -44,14 +44,11 @@ export function createWorld(container) {
   Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30 });
   scene.add(sun);
 
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(110, 64), new THREE.MeshStandardMaterial({ color: "#ffffff" }));
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(220, 64), new THREE.MeshStandardMaterial({ color: "#8cc96b", roughness: 1 }));
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
 
-  const roadMat = new THREE.MeshStandardMaterial({ color: "#45454f", roughness: 0.9 });
-  const yellowMat = new THREE.MeshStandardMaterial({ color: "#ffd23f" });
-  const whiteMat = new THREE.MeshStandardMaterial({ color: "#ffffff" });
   function flat(w, d, mat, x, y, z) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
     m.rotation.x = -Math.PI / 2;
@@ -60,62 +57,117 @@ export function createWorld(container) {
     scene.add(m);
     return m;
   }
+  function roundRect(w, d, r, mat, x, y, z) {
+    const sh = new THREE.Shape();
+    sh.moveTo(-w / 2 + r, -d / 2);
+    sh.lineTo(w / 2 - r, -d / 2);
+    sh.quadraticCurveTo(w / 2, -d / 2, w / 2, -d / 2 + r);
+    sh.lineTo(w / 2, d / 2 - r);
+    sh.quadraticCurveTo(w / 2, d / 2, w / 2 - r, d / 2);
+    sh.lineTo(-w / 2 + r, d / 2);
+    sh.quadraticCurveTo(-w / 2, d / 2, -w / 2, d / 2 - r);
+    sh.lineTo(-w / 2, -d / 2 + r);
+    sh.quadraticCurveTo(-w / 2, -d / 2, -w / 2 + r, -d / 2);
+    const m = new THREE.Mesh(new THREE.ShapeGeometry(sh, 8), mat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x, y, z);
+    m.receiveShadow = true;
+    scene.add(m);
+    return m;
+  }
+
   const lanes = [-28, -14, 0, 14, 28];
-  const grassMat = new THREE.MeshStandardMaterial({ color: "#8fd46f", roughness: 1 });
-  const blocks = [-35, -21, -7, 7, 21, 35];
-  for (const bx of blocks) for (const bz of blocks) flat(10.4, 10.4, grassMat, bx, 0.005, bz);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: "#8a5a3b" });
-  const leafMats = ["#3fae5a", "#56c271", "#2e9b4f", "#7ccf5b"].map(c => new THREE.MeshStandardMaterial({ color: c, flatShading: true }));
-  const trunkGeo = new THREE.CylinderGeometry(0.15, 0.2, 1, 6);
-  const leafGeo = new THREE.ConeGeometry(0.9, 2, 7);
-  const bushGeo = new THREE.IcosahedronGeometry(0.6, 0);
-  for (const bx of blocks) for (const bz of blocks) {
-    for (const [ox, oz] of [[-4.4, -4.4], [4.4, -4.4], [-4.4, 4.4], [4.4, 4.4]]) {
-      const tree = new THREE.Group();
-      const h = 0.8 + Math.random() * 0.6;
-      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
-      trunk.position.y = 0.5;
-      const leaves = new THREE.Mesh(leafGeo, leafMats[Math.floor(Math.random() * leafMats.length)]);
-      leaves.position.y = 1.9;
-      leaves.castShadow = trunk.castShadow = true;
-      tree.add(trunk, leaves);
-      tree.scale.setScalar(h);
-      tree.position.set(bx + ox, 0, bz + oz);
-      scene.add(tree);
-    }
-    for (const [ox, oz] of [[0, -4.6], [0, 4.6], [-4.6, 0], [4.6, 0]]) {
-      const bush = new THREE.Mesh(bushGeo, leafMats[Math.floor(Math.random() * leafMats.length)]);
-      bush.position.set(bx + ox, 0.4, bz + oz);
-      bush.scale.set(1.2, 0.8, 1);
-      bush.castShadow = true;
-      scene.add(bush);
-    }
-  }
+  const pathMat = new THREE.MeshStandardMaterial({ color: "#efdcb4", roughness: 1 });
+  const edgeMat = new THREE.MeshStandardMaterial({ color: "#e2c995", roughness: 1 });
+  const lawnMat = new THREE.MeshStandardMaterial({ color: "#a6dc82", roughness: 1 });
   for (const c of lanes) {
-    flat(100, 3.4, roadMat, 0, 0.01, c);
-    flat(3.4, 100, roadMat, c, 0.012, 0);
-    for (const e of [-1.55, 1.55]) {
-      flat(100, 0.1, whiteMat, 0, 0.02, c + e);
-      flat(0.1, 100, whiteMat, c + e, 0.022, 0);
-    }
-    for (let k = -48; k <= 48; k += 3) {
-      if (lanes.some(l => Math.abs(l - k) < 2.6)) continue;
-      flat(1.4, 0.16, yellowMat, k, 0.025, c);
-      flat(0.16, 1.4, yellowMat, c, 0.027, k);
-    }
+    roundRect(100, 3.8, 1.9, edgeMat, 0, 0.008, c);
+    roundRect(3.8, 100, 1.9, edgeMat, c, 0.009, 0);
+    roundRect(100, 3.2, 1.6, pathMat, 0, 0.012, c);
+    roundRect(3.2, 100, 1.6, pathMat, c, 0.013, 0);
   }
+  const plaza = new THREE.CircleGeometry(2.6, 32);
   for (const x of lanes) for (const z of lanes) {
-    for (let i = -1.2; i <= 1.2; i += 0.6) {
-      flat(0.35, 1.2, whiteMat, x + i, 0.03, z - 2.4);
-      flat(0.35, 1.2, whiteMat, x + i, 0.03, z + 2.4);
-      flat(1.2, 0.35, whiteMat, x - 2.4, 0.03, z + i);
-      flat(1.2, 0.35, whiteMat, x + 2.4, 0.03, z + i);
+    const m = new THREE.Mesh(plaza, pathMat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x, 0.015, z);
+    scene.add(m);
+  }
+
+  const blocks = [-35, -21, -7, 7, 21, 35];
+  for (const bx of blocks) for (const bz of blocks) roundRect(9.6, 9.6, 2.4, lawnMat, bx, 0.005, bz);
+
+  const trunkMat = new THREE.MeshStandardMaterial({ color: "#9a6b4b", roughness: 1 });
+  const leafMats = ["#5cbf6a", "#74cf6e", "#4fae66", "#8fd46f"].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9 }));
+  const flowerMats = ["#ff8fab", "#ffd23f", "#ffffff", "#c79bff"].map(c => new THREE.MeshStandardMaterial({ color: c }));
+  const trunkGeo = new THREE.CylinderGeometry(0.16, 0.22, 1.2, 10);
+  const ball = new THREE.SphereGeometry(1, 20, 14);
+  const petal = new THREE.SphereGeometry(0.12, 8, 6);
+  const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+
+  function tree(x, z, shadow = true) {
+    const g = new THREE.Group();
+    const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+    trunk.position.y = 0.6;
+    trunk.castShadow = shadow;
+    g.add(trunk);
+    const mat = pick(leafMats);
+    for (const [ox, oy, oz, r] of [[0, 1.9, 0, 0.95], [0.45, 1.6, 0.2, 0.65], [-0.4, 1.65, -0.2, 0.7]]) {
+      const b = new THREE.Mesh(ball, mat);
+      b.position.set(ox, oy, oz);
+      b.scale.setScalar(r);
+      b.castShadow = shadow;
+      g.add(b);
+    }
+    g.scale.setScalar(0.85 + Math.random() * 0.4);
+    g.position.set(x, 0, z);
+    scene.add(g);
+  }
+
+  function bush(x, z) {
+    const mat = pick(leafMats);
+    for (let k = 0; k < 3; k++) {
+      const b = new THREE.Mesh(ball, mat);
+      b.position.set(x + (k - 1) * 0.45, 0.35, z + (Math.random() - 0.5) * 0.3);
+      b.scale.setScalar(0.45 + Math.random() * 0.15);
+      scene.add(b);
     }
   }
 
+  function flowers(x, z) {
+    for (let k = 0; k < 3; k++) {
+      const f = new THREE.Mesh(petal, pick(flowerMats));
+      f.position.set(x + (Math.random() - 0.5) * 1.6, 0.1, z + (Math.random() - 0.5) * 1.6);
+      scene.add(f);
+    }
+  }
+
+  for (const bx of blocks) for (const bz of blocks) {
+    for (const [ox, oz] of [[-3.9, -3.9], [3.9, -3.9], [-3.9, 3.9], [3.9, 3.9]]) tree(bx + ox, bz + oz);
+    for (const [ox, oz] of [[0, -4.1], [0, 4.1]]) bush(bx + ox, bz + oz);
+    for (const [ox, oz] of [[-4.1, 0], [4.1, 0]]) flowers(bx + ox, bz + oz);
+  }
+
+  const hillMats = ["#7fc163", "#91cc71", "#6fb35a"].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 1 }));
+  for (let i = 0; i < 40; i++) {
+    const a = (i / 40) * Math.PI * 2 + Math.random() * 0.1;
+    const r = 70 + Math.random() * 25;
+    const hill = new THREE.Mesh(ball, pick(hillMats));
+    const sz = 10 + Math.random() * 12;
+    hill.scale.set(sz * 1.6, sz * 0.55, sz);
+    hill.position.set(Math.cos(a) * r, -1, Math.sin(a) * r);
+    hill.rotation.y = -a;
+    scene.add(hill);
+  }
+  for (let i = 0; i < 70; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = 52 + Math.random() * 16;
+    tree(Math.cos(a) * r, Math.sin(a) * r, false);
+  }
+
   const clouds = [];
-  const cloudMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1, flatShading: true });
-  const puff = new THREE.IcosahedronGeometry(1, 0);
+  const cloudMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1 });
+  const puff = new THREE.SphereGeometry(1, 16, 12);
   for (let i = 0; i < 14; i++) {
     const cloud = new THREE.Group();
     const n = 3 + Math.floor(Math.random() * 3);

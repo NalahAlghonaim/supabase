@@ -17,3 +17,15 @@ create policy "people add their own figure"
   on public.figures for insert to authenticated with check (user_id = auth.uid());
 
 alter publication supabase_realtime add table public.figures;
+
+create function public.set_shirt(color text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if color !~ '^#[0-9a-fA-F]{6}$' then
+    raise exception 'Pick a colour';
+  end if;
+  update figures set look = coalesce(look, '{}'::jsonb) || jsonb_build_object('shirt', color) where user_id = auth.uid();
+end;
+$$;
+
+grant execute on function public.set_shirt(text) to authenticated;

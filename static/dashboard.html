@@ -16,7 +16,7 @@
   <header class="hud big">
     <h1>Stick World</h1>
     <span class="pill"><b id="count">0</b> online</span>
-    <span class="pill"><b id="figs">0</b> in the world</span>
+    <span class="pill"><b id="figs">0</b> in world <b id="wnum">1</b></span>
   </header>
 
   <aside class="join">
@@ -46,6 +46,8 @@
       connect(db, world, {
         onCount: n => $("count").textContent = n,
         onFigures: n => $("figs").textContent = n,
+        onWorld: n => $("wnum").textContent = n,
+        wanted: Number(new URLSearchParams(location.search).get("world")) || 1,
       });
     }
     start();

@@ -104,11 +104,15 @@ export function createWorld(container) {
   }
 
   const line = new THREE.MeshStandardMaterial({ color: "#111111" });
-  const shirt = new THREE.MeshStandardMaterial({ color: "#2f6fed" });
-  const trousers = new THREE.MeshStandardMaterial({ color: "#2b2b2b" });
+  const trousers = new THREE.MeshStandardMaterial({ color: "#ffffff" });
+  let mine = null;
+  const input = new THREE.Vector2();
+  let onMove = null;
+  let lastSent = 0;
 
   function build(row) {
     const look = row.look || { walk: "stroll" };
+    const shirt = new THREE.MeshStandardMaterial({ color: /^#[0-9a-f]{6}$/i.test(look.shirt) ? look.shirt : "#2f6fed" });
     const body = new THREE.Group();
     const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.17, 0.85, 12), shirt);
     torso.position.y = 1.55;
@@ -131,25 +135,72 @@ export function createWorld(container) {
     body.add(torso, neck, legL, legR, armL, armR, head, tag);
     body.position.copy(randomSpot());
     scene.add(body);
-    return { row, body, legL, legR, armL, armR, head, look, target: randomSpot(), phase: Math.random() * 10, pause: 0 };
+    return { id: row.id, row, body, legL, legR, armL, armR, head, look, target: randomSpot(), phase: Math.random() * 10, pause: 0, remoteUntil: 0, remotePos: null };
   }
 
   function add(row) {
     const old = figures.get(row.id);
     if (old) scene.remove(old.body);
     const fig = build(row);
-    if (old) fig.body.position.copy(old.body.position);
+    if (old) {
+      fig.body.position.copy(old.body.position);
+      fig.remoteUntil = old.remoteUntil;
+      fig.remotePos = old.remotePos;
+    }
     figures.set(row.id, fig);
     return fig;
   }
 
+  function animate(fig, moving, speed, t) {
+    const swing = moving ? Math.sin(t * speed * 5 + fig.phase) : 0;
+    fig.legL.rotation.x = swing * 0.7;
+    fig.legR.rotation.x = -swing * 0.7;
+    fig.armL.rotation.x = -swing * 0.6;
+    fig.armR.rotation.x = swing * 0.6;
+    fig.body.position.y = fig.look.walk === "bounce" ? Math.abs(swing) * 0.35 : 0;
+    fig.body.rotation.z = fig.look.walk === "wobble" ? swing * 0.15 : 0;
+  }
+
+  function stepMine(fig, dt, t) {
+    const moving = input.lengthSq() > 0.01;
+    if (moving) {
+      const forward = new THREE.Vector3();
+      camera.getWorldDirection(forward);
+      forward.y = 0;
+      forward.normalize();
+      const right = new THREE.Vector3(-forward.z, 0, forward.x);
+      const dir = forward.multiplyScalar(-input.y).add(right.multiplyScalar(input.x));
+      if (dir.lengthSq() > 1) dir.normalize();
+      fig.body.position.addScaledVector(dir, 4 * dt);
+      const r = Math.hypot(fig.body.position.x, fig.body.position.z);
+      if (r > 40) fig.body.position.multiplyScalar(40 / r);
+      fig.body.rotation.y = Math.atan2(dir.x, dir.z);
+    }
+    animate(fig, moving, 3, t);
+    const now = performance.now();
+    if (onMove && now - lastSent > 100) {
+      lastSent = now;
+      onMove({ id: fig.id, x: fig.body.position.x, z: fig.body.position.z, r: fig.body.rotation.y, m: moving });
+    }
+  }
+
+  function stepRemote(fig, dt, t) {
+    const to = fig.remotePos.clone().sub(fig.body.position);
+    to.y = 0;
+    fig.body.position.addScaledVector(to, Math.min(1, dt * 8));
+    fig.body.rotation.y = fig.remoteRot;
+    animate(fig, fig.remoteMoving, 3, t);
+  }
+
   function step(fig, dt, t) {
+    if (fig.id === mine) return stepMine(fig, dt, t);
+    if (fig.remoteUntil > performance.now()) return stepRemote(fig, dt, t);
     const speed = speeds[fig.look.walk] || 1.2;
     const to = fig.target.clone().sub(fig.body.position);
     to.y = 0;
     if (fig.pause > 0) {
       fig.pause -= dt;
-      fig.legL.rotation.x = fig.legR.rotation.x = 0;
+      animate(fig, false, speed, t);
       fig.armL.rotation.x = Math.sin(t * 6 + fig.phase) * 0.6;
       return;
     }
@@ -161,13 +212,7 @@ export function createWorld(container) {
     to.normalize();
     fig.body.position.addScaledVector(to, speed * dt);
     fig.body.rotation.y = Math.atan2(to.x, to.z);
-    const swing = Math.sin(t * speed * 5 + fig.phase);
-    fig.legL.rotation.x = swing * 0.7;
-    fig.legR.rotation.x = -swing * 0.7;
-    fig.armL.rotation.x = -swing * 0.6;
-    fig.armR.rotation.x = swing * 0.6;
-    fig.body.position.y = fig.look.walk === "bounce" ? Math.abs(swing) * 0.35 : 0;
-    fig.body.rotation.z = fig.look.walk === "wobble" ? swing * 0.15 : 0;
+    animate(fig, true, speed, t);
   }
 
   renderer.setAnimationLoop(() => {
@@ -195,6 +240,16 @@ export function createWorld(container) {
     remove,
     has: id => figures.has(id),
     count: () => figures.size,
+    setInput(x, y) { input.set(x, y); },
+    control(id, send) { mine = id; onMove = send; },
+    moved({ id, x, z, r, m }) {
+      const fig = figures.get(id);
+      if (!fig || id === mine) return;
+      fig.remotePos = new THREE.Vector3(x, 0, z);
+      fig.remoteRot = r;
+      fig.remoteMoving = m;
+      fig.remoteUntil = performance.now() + (m ? 4000 : 8000);
+    },
     follow(id) {
       follow = id;
       const fig = figures.get(id);
@@ -203,9 +258,30 @@ export function createWorld(container) {
   };
 }
 
-export function connect(db, world, { onCount, onFigures } = {}) {
+const LIMIT = 25;
+
+async function pickWorld(db, wanted) {
+  if (wanted) return wanted;
+  for (let n = 1; n < 50; n++) {
+    const room = db.channel("world-" + n);
+    const count = await new Promise(resolve => {
+      const done = setTimeout(() => resolve(0), 2500);
+      room.on("presence", { event: "sync" }, () => {
+        clearTimeout(done);
+        resolve(Object.keys(room.presenceState()).length);
+      }).subscribe();
+    });
+    await db.removeChannel(room);
+    if (count < LIMIT) return n;
+  }
+  return 1;
+}
+
+export async function connect(db, world, { onCount, onFigures, onWorld, wanted } = {}) {
   const rows = new Map();
   let online = new Set();
+  const n = await pickWorld(db, wanted);
+  onWorld?.(n);
 
   function refresh() {
     for (const row of rows.values()) {
@@ -222,25 +298,25 @@ export function connect(db, world, { onCount, onFigures } = {}) {
     refresh();
   }
 
-  db.channel("world")
+  db.channel("figures-feed")
     .on("postgres_changes", { event: "*", schema: "public", table: "figures" }, change => {
       if (change.new?.id) show(change.new);
     })
     .subscribe();
 
-  db.from("figures").select("*").order("created_at").then(({ data }) => {
-    for (const row of data || []) rows.set(row.id, row);
+  const { data } = await db.from("figures").select("*").order("created_at");
+  for (const row of data || []) rows.set(row.id, row);
+
+  const { data: auth } = await db.auth.getSession();
+  const room = db.channel("world-" + n, { config: { presence: { key: crypto.randomUUID() }, broadcast: { self: false } } });
+  room.on("presence", { event: "sync" }, () => {
+    const state = room.presenceState();
+    online = new Set(Object.values(state).flat().map(p => p.user_id).filter(Boolean));
+    onCount?.(Object.keys(state).length);
     refresh();
   });
-
-  db.auth.getSession().then(({ data }) => {
-    const room = db.channel("room", { config: { presence: { key: crypto.randomUUID() } } });
-    room.on("presence", { event: "sync" }, () => {
-      const state = room.presenceState();
-      online = new Set(Object.values(state).flat().map(p => p.user_id).filter(Boolean));
-      onCount?.(Object.keys(state).length);
-      refresh();
-    });
-    room.subscribe(status => { if (status === "SUBSCRIBED") room.track({ user_id: data.session?.user.id, at: Date.now() }); });
-  });
+  room.on("broadcast", { event: "move" }, ({ payload }) => world.moved(payload));
+  room.subscribe(status => { if (status === "SUBSCRIBED") room.track({ user_id: auth.session?.user.id, at: Date.now() }); });
+  refresh();
+  return { world: n, send: move => room.send({ type: "broadcast", event: "move", payload: move }) };
 }

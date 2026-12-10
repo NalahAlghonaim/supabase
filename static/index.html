@@ -15,8 +15,11 @@
 
   <header class="hud">
     <span class="pill"><b id="count">0</b> online</span>
-    <span class="pill"><b id="figs">0</b> in the world</span>
+    <span class="pill"><b id="figs">0</b> in world <b id="wnum">1</b></span>
+    <label id="shirt-pick" class="pill swatch" hidden>Shirt <input id="shirt" type="color" value="#2f6fed"></label>
   </header>
+
+  <div id="pad" class="pad" hidden><div id="knob" class="knob"></div></div>
 
   <section id="sheet" class="sheet">
     <div id="step-name">
@@ -68,10 +71,45 @@
       $("sheet").hidden = true;
       $("me").hidden = false;
       $("vibe").textContent = row.look?.vibe ? row.name + ", " + row.look.vibe : row.name;
+      $("shirt-pick").hidden = false;
+      $("pad").hidden = false;
+      if (row.look?.shirt) $("shirt").value = row.look.shirt;
+      waitForRoom.then(link => world.control(myId, link.send));
       setTimeout(() => world.follow(myId), 300);
     }
 
+    let shirtTimer = null;
+    $("shirt").oninput = () => {
+      clearTimeout(shirtTimer);
+      shirtTimer = setTimeout(() => db.rpc("set_shirt", { color: $("shirt").value }), 250);
+    };
+
+    const keys = new Set();
+    function keyInput() {
+      const x = (keys.has("ArrowRight") || keys.has("d") ? 1 : 0) - (keys.has("ArrowLeft") || keys.has("a") ? 1 : 0);
+      const y = (keys.has("ArrowDown") || keys.has("s") ? 1 : 0) - (keys.has("ArrowUp") || keys.has("w") ? 1 : 0);
+      world.setInput(x, y);
+    }
+    addEventListener("keydown", e => { if (e.target.tagName === "INPUT") return; keys.add(e.key.length === 1 ? e.key.toLowerCase() : e.key); keyInput(); });
+    addEventListener("keyup", e => { keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key); keyInput(); });
+
+    let padId = null;
+    function padMove(e) {
+      const box = $("pad").getBoundingClientRect();
+      let x = (e.clientX - box.left - box.width / 2) / (box.width / 2);
+      let y = (e.clientY - box.top - box.height / 2) / (box.height / 2);
+      const len = Math.hypot(x, y);
+      if (len > 1) { x /= len; y /= len; }
+      $("knob").style.transform = "translate(" + x * 34 + "px," + y * 34 + "px)";
+      world.setInput(x, y);
+    }
+    $("pad").addEventListener("pointerdown", e => { padId = e.pointerId; $("pad").setPointerCapture(padId); padMove(e); e.stopPropagation(); });
+    $("pad").addEventListener("pointermove", e => { if (e.pointerId === padId) padMove(e); });
+    $("pad").addEventListener("pointerup", () => { padId = null; $("knob").style.transform = ""; world.setInput(0, 0); });
+
     let stream = null;
+    let resolveRoom;
+    const waitForRoom = new Promise(r => resolveRoom = r);
 
     async function openCamera() {
       $("error").hidden = true;
@@ -157,10 +195,11 @@
         if (error) throw error;
         user = fresh.user;
       }
-      connect(db, world, {
+      resolveRoom(connect(db, world, {
         onCount: n => $("count").textContent = n,
         onFigures: n => $("figs").textContent = n,
-      });
+        onWorld: n => $("wnum").textContent = n,
+      }));
       const { data: mine } = await db.from("figures").select("*").eq("user_id", user.id).maybeSingle();
       if (mine?.status === "ready") return done(mine);
       if (localStorage.getItem("name")) {

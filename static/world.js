@@ -86,69 +86,58 @@ export function createWorld(container) {
     return sprite;
   }
 
-  function faceTexture(url, crop) {
+  function faceTexture(svg) {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 256;
     const ctx = canvas.getContext("2d");
     ctx.fillStyle = "#fff";
     ctx.beginPath();
-    ctx.arc(128, 128, 124, 0, Math.PI * 2);
+    ctx.arc(128, 128, 116, 0, Math.PI * 2);
     ctx.fill();
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
-    if (!url) return texture;
     const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
-      const side = crop.size * img.width;
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(128, 128, 120, 0, Math.PI * 2);
-      ctx.clip();
-      ctx.drawImage(img, crop.x * img.width, crop.y * img.height, side, side, 0, 0, 256, 256);
-      ctx.restore();
-      ctx.lineWidth = 8;
-      ctx.strokeStyle = "#222";
-      ctx.beginPath();
-      ctx.arc(128, 128, 122, 0, Math.PI * 2);
-      ctx.stroke();
-      texture.needsUpdate = true;
-    };
-    img.src = url;
+    img.onload = () => { ctx.drawImage(img, 0, 0, 256, 256); texture.needsUpdate = true; };
+    img.src = svg ? "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg)
+      : "data:image/svg+xml;charset=utf-8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><circle cx="100" cy="100" r="88" stroke="#bbb" stroke-width="6" fill="none" stroke-dasharray="10 12"/></svg>');
     return texture;
   }
 
-  function build(row, url) {
-    const look = row.look || { crop: { x: 0, y: 0, size: 1 }, color: "#333333", height: 1, walk: "stroll" };
-    const material = new THREE.MeshStandardMaterial({ color: look.color });
+  const line = new THREE.MeshStandardMaterial({ color: "#111111" });
+  const shirt = new THREE.MeshStandardMaterial({ color: "#2f6fed" });
+  const trousers = new THREE.MeshStandardMaterial({ color: "#2b2b2b" });
+
+  function build(row) {
+    const look = row.look || { walk: "stroll" };
     const body = new THREE.Group();
-    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1, 8), material);
-    torso.position.y = 1.5;
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.17, 0.85, 12), shirt);
+    torso.position.y = 1.55;
     torso.castShadow = true;
-    const legL = limb(material, 1), legR = limb(material, 1);
-    legL.position.set(-0.12, 1, 0);
-    legR.position.set(0.12, 1, 0);
-    const armL = limb(material, 0.8), armR = limb(material, 0.8);
-    armL.position.set(-0.1, 1.9, 0);
-    armR.position.set(0.1, 1.9, 0);
-    armL.rotation.z = -0.5;
-    armR.rotation.z = 0.5;
-    const head = new THREE.Sprite(new THREE.SpriteMaterial({ map: faceTexture(url, look.crop) }));
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.2, 8), line);
+    neck.position.y = 2.05;
+    const legL = limb(trousers, 1), legR = limb(trousers, 1);
+    legL.position.set(-0.1, 1.15, 0);
+    legR.position.set(0.1, 1.15, 0);
+    const armL = limb(line, 0.8), armR = limb(line, 0.8);
+    armL.position.set(-0.22, 1.9, 0);
+    armR.position.set(0.22, 1.9, 0);
+    armL.rotation.z = -0.35;
+    armR.rotation.z = 0.35;
+    const head = new THREE.Sprite(new THREE.SpriteMaterial({ map: faceTexture(look.svg) }));
     head.scale.set(1.3, 1.3, 1);
     head.position.y = 2.55;
     const tag = label(row.name);
     tag.position.y = 3.4;
-    body.add(torso, legL, legR, armL, armR, head, tag);
-    body.scale.setScalar(look.height);
+    body.add(torso, neck, legL, legR, armL, armR, head, tag);
     body.position.copy(randomSpot());
     scene.add(body);
     return { row, body, legL, legR, armL, armR, head, look, target: randomSpot(), phase: Math.random() * 10, pause: 0 };
   }
 
-  function add(row, url) {
+  function add(row) {
     const old = figures.get(row.id);
     if (old) scene.remove(old.body);
-    const fig = build(row, url);
+    const fig = build(row);
     if (old) fig.body.position.copy(old.body.position);
     figures.set(row.id, fig);
     return fig;
@@ -206,11 +195,9 @@ export function createWorld(container) {
 
 export function connect(db, world, { onCount, onFigures } = {}) {
   function show(row) {
-    if (row.status === "making") return world.add({ ...row, look: null }, null);
-    db.storage.from("drawings").createSignedUrl(row.photo_path, 3600).then(({ data }) => {
-      world.add(row, data?.signedUrl);
-      onFigures?.(world.count());
-    });
+    if (row.status === "failed") return;
+    world.add(row);
+    onFigures?.(world.count());
   }
 
   db.channel("world")

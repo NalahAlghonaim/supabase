@@ -21,19 +21,20 @@
   <section id="sheet" class="sheet">
     <div id="step-name">
       <h1>Join Stick World</h1>
-      <p class="sub">Draw your face on paper, snap it, and become a stick figure.</p>
+      <p class="sub">Take a selfie and the AI turns you into a line drawing figure.</p>
       <input id="name" class="field" maxlength="20" autocomplete="given-name" placeholder="Your name">
       <button id="save-name" class="button">Next</button>
     </div>
     <div id="step-snap" hidden>
       <h1 id="hello"></h1>
-      <p class="sub">Now draw your face and snap it.</p>
-      <label class="button" for="photo">Snap your face</label>
-      <input id="photo" type="file" accept="image/*" capture="environment" hidden>
+      <div class="cam"><video id="video" autoplay playsinline muted></video></div>
+      <button id="shoot" class="button">Take my photo</button>
+      <label id="pick" class="button ghost" for="photo" hidden>Use the camera app</label>
+      <input id="photo" type="file" accept="image/*" capture="user" hidden>
     </div>
     <div id="step-making" hidden>
       <h1 class="pulse">Making you…</h1>
-      <p class="sub">Your stick figure is on its way into the world.</p>
+      <p class="sub">The AI is drawing you. This takes about 10 seconds.</p>
     </div>
     <p id="error" class="error" hidden></p>
   </section>
@@ -41,6 +42,7 @@
   <div id="me" class="me" hidden>
     <span id="vibe"></span>
     <button id="find" class="small">Find me</button>
+    <button id="redo" class="small ghost">Retake</button>
   </div>
 
   <script type="module">
@@ -69,35 +71,59 @@
       setTimeout(() => world.follow(myId), 300);
     }
 
-    async function shrink(file) {
-      const bitmap = await createImageBitmap(file);
-      const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.round(bitmap.width * scale);
-      canvas.height = Math.round(bitmap.height * scale);
-      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      return new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.85));
+    let stream = null;
+
+    async function openCamera() {
+      $("error").hidden = true;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 960 } }, audio: false });
+        $("video").srcObject = stream;
+        $("shoot").hidden = false;
+        $("pick").hidden = true;
+      } catch {
+        $("shoot").hidden = true;
+        $("pick").hidden = false;
+        $("video").parentElement.hidden = true;
+      }
     }
 
-    async function send(file) {
+    function stopCamera() {
+      stream?.getTracks().forEach(t => t.stop());
+      stream = null;
+    }
+
+    function toBase64(source, w, h) {
+      const side = Math.min(w, h);
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 640;
+      const ctx = canvas.getContext("2d");
+      ctx.translate(640, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(source, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 640, 640);
+      return canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
+    }
+
+    async function send(image) {
       $("error").hidden = true;
+      stopCamera();
       step("step-making");
       try {
-        const id = crypto.randomUUID();
-        const path = user.id + "/" + id + ".jpg";
-        const upload = await db.storage.from("drawings").upload(path, await shrink(file), { contentType: "image/jpeg" });
-        if (upload.error) throw upload.error;
-        const insert = await db.from("figures").insert({ id, name: localStorage.getItem("name"), photo_path: path });
-        if (insert.error) throw insert.error;
-        await db.functions.invoke("make-figure", { body: { id } });
-        const { data: row } = await db.from("figures").select("*").eq("id", id).single();
-        if (!row || row.status !== "ready") throw new Error("Couldn't make your figure, try another photo");
+        const { data, error } = await db.functions.invoke("make-figure", { body: { name: localStorage.getItem("name"), image } });
+        if (error || !data?.look) throw new Error("Couldn't draw you, try again with your face in the middle");
+        const { data: row } = await db.from("figures").select("*").eq("id", data.id).single();
         done(row);
       } catch (err) {
         step("step-snap");
+        openCamera();
         showError(err);
       }
     }
+
+    $("shoot").onclick = () => {
+      const v = $("video");
+      if (!v.videoWidth) return;
+      send(toBase64(v, v.videoWidth, v.videoHeight));
+    };
 
     $("save-name").onclick = () => {
       const name = $("name").value.trim();
@@ -105,9 +131,23 @@
       localStorage.setItem("name", name);
       $("hello").textContent = "Hi " + name;
       step("step-snap");
+      openCamera();
     };
-    $("photo").onchange = e => { if (e.target.files[0]) send(e.target.files[0]); e.target.value = ""; };
+    $("photo").onchange = async e => {
+      const file = e.target.files[0];
+      e.target.value = "";
+      if (!file) return;
+      const bitmap = await createImageBitmap(file);
+      send(toBase64(bitmap, bitmap.width, bitmap.height));
+    };
     $("find").onclick = () => world.follow(myId);
+    $("redo").onclick = () => {
+      $("me").hidden = true;
+      $("sheet").hidden = false;
+      $("hello").textContent = "Hi " + localStorage.getItem("name");
+      step("step-snap");
+      openCamera();
+    };
 
     async function start() {
       const { data } = await db.auth.getSession();
@@ -126,6 +166,7 @@
       if (localStorage.getItem("name")) {
         $("hello").textContent = "Hi " + localStorage.getItem("name");
         step("step-snap");
+        openCamera();
       }
     }
     start().catch(showError);

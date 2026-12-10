@@ -1,0 +1,75 @@
+import Anthropic from "npm:@anthropic-ai/sdk";
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+
+const anthropic = new Anthropic({ apiKey: Deno.env.get("ANTHROPIC_API_KEY") });
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+
+const shapes = ["box", "cylinder", "cone", "sphere"];
+
+function reply(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+}
+
+function num(v: unknown, lo: number, hi: number, fallback: number) {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : fallback;
+}
+
+function prompt(want: string) {
+  return `Design a small, charming low poly 3D model of: "${want}". It sits in a toy town where people are about 3 units tall.
+Reply with JSON only, like {"name":"Rosie's Bakery","parts":[{"shape":"box","x":0,"y":1.5,"z":0,"w":5,"h":3,"d":4,"color":"#f4d6a0"},{"shape":"cone","x":0,"y":4,"z":0,"w":6,"h":2,"d":6,"color":"#c0392b"}]}.
+shape is box, cylinder, cone or sphere. x, y, z are the centre of the part, with y = 0 the ground. w, h, d are width, height and depth (for cylinder, cone and sphere, w is the diameter).
+Keep everything inside a 7 by 7 footprint around 0,0 and under 9 high. Use 8 to 25 parts: walls, roof, door, windows, signs and small details that make it recognisable. Use cheerful colours.
+name is a short fun name for this place. If the request is not a place or object that fits in a town, make the closest friendly place instead.`;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  const token = (req.headers.get("Authorization") ?? "").replace("Bearer ", "");
+  const { data: auth } = await db.auth.getUser(token);
+  if (!auth.user) return reply({ error: "Not signed in" }, 401);
+
+  const body = await req.json();
+  const want = String(body.prompt ?? "").trim().slice(0, 60);
+  if (!want) return reply({ error: "Say what to build" }, 400);
+  const { count } = await db.from("places").select("id", { count: "exact", head: true }).eq("user_id", auth.user.id);
+  if ((count ?? 0) >= 5) return reply({ error: "You have built 5 places already" }, 400);
+
+  try {
+    const response = await anthropic.messages.create({
+      model: "claude-opus-5-5",
+      max_tokens: 4000,
+      output_config: { effort: "low" },
+      messages: [{ role: "user", content: prompt(want) }],
+    });
+    const text = response.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+    const match = text.match(/\{[\s\S]*\}/);
+    if (!match) throw new Error("Nothing came back");
+    const raw = JSON.parse(match[0]);
+    const parts = (Array.isArray(raw.parts) ? raw.parts : []).slice(0, 30).map((p: Record<string, unknown>) => ({
+      shape: shapes.includes(String(p.shape)) ? p.shape : "box",
+      x: num(p.x, -4, 4, 0), y: num(p.y, 0, 10, 1), z: num(p.z, -4, 4, 0),
+      w: num(p.w, 0.1, 8, 1), h: num(p.h, 0.1, 9, 1), d: num(p.d, 0.1, 8, 1),
+      color: /^#[0-9a-f]{6}$/i.test(String(p.color)) ? p.color : "#cccccc",
+    }));
+    if (parts.length === 0) throw new Error("Nothing came back");
+    const { data: place, error } = await db.from("places").insert({
+      user_id: auth.user.id,
+      world: num(body.world, 1, 99, 1),
+      prompt: want,
+      name: String(raw.name ?? want).slice(0, 30),
+      parts,
+      x: num(body.x, -40, 40, 0),
+      z: num(body.z, -40, 40, 0),
+    }).select().single();
+    if (error) throw error;
+    return reply({ place });
+  } catch (err) {
+    return reply({ error: err instanceof Error ? err.message : String(err) }, 500);
+  }
+});

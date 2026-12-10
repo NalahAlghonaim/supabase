@@ -27,6 +27,7 @@
     <button data-emote="jump" class="small">Jump</button>
     <button data-emote="wave" class="small">Wave</button>
     <button data-emote="dance" class="small">Dance</button>
+    <button id="build-open" class="small build">Build a place</button>
     <span class="keys">Move with WASD, space to jump, 2 wave, 3 dance</span>
   </div>
 
@@ -49,6 +50,15 @@
       <p class="sub">The AI is drawing you. This takes about 10 seconds.</p>
     </div>
     <p id="error" class="error" hidden></p>
+  </section>
+
+  <section id="build-sheet" class="sheet" hidden>
+    <h1>Build a place</h1>
+    <p class="sub">Say what to build and it appears in front of you. Hospital, bakery, your house, a castle.</p>
+    <input id="build-what" class="field" maxlength="60" placeholder="A cosy bakery">
+    <button id="build-go" class="button">Build it</button>
+    <button id="build-close" class="button ghost">Cancel</button>
+    <p id="build-error" class="error" hidden></p>
   </section>
 
   <div id="me" class="me" hidden>
@@ -99,6 +109,29 @@
         $("scores").append(li);
       }
     }
+
+    $("build-open").onclick = () => { $("build-sheet").hidden = false; $("me").hidden = true; $("build-what").focus(); };
+    $("build-close").onclick = () => { $("build-sheet").hidden = true; $("me").hidden = false; };
+    $("build-what").onkeydown = e => { if (e.key === "Enter") $("build-go").click(); };
+    $("build-go").onclick = async () => {
+      const what = $("build-what").value.trim();
+      if (!what) return $("build-what").focus();
+      $("build-error").hidden = true;
+      $("build-go").disabled = true;
+      $("build-go").textContent = "Building…";
+      try {
+        const link = await waitForRoom;
+        await link.build(what);
+        $("build-what").value = "";
+        $("build-sheet").hidden = true;
+        $("me").hidden = false;
+      } catch (err) {
+        $("build-error").textContent = err.message;
+        $("build-error").hidden = false;
+      }
+      $("build-go").disabled = false;
+      $("build-go").textContent = "Build it";
+    };
 
     let shirtTimer = null;
     $("shirt").oninput = () => {

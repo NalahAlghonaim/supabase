@@ -37,6 +37,53 @@ export function createWorld(container) {
   ground.receiveShadow = true;
   scene.add(ground);
 
+  const roadMat = new THREE.MeshStandardMaterial({ color: "#e4e4e4" });
+  const lineMat = new THREE.MeshStandardMaterial({ color: "#ffffff" });
+  for (const c of [-14, 0, 14]) {
+    for (const along of ["x", "z"]) {
+      const road = new THREE.Mesh(new THREE.PlaneGeometry(along === "x" ? 70 : 3, along === "x" ? 3 : 70), roadMat);
+      road.rotation.x = -Math.PI / 2;
+      road.position.set(along === "x" ? 0 : c, 0.01, along === "x" ? c : 0);
+      road.receiveShadow = true;
+      scene.add(road);
+      for (let k = -32; k <= 32; k += 4) {
+        const dash = new THREE.Mesh(new THREE.PlaneGeometry(along === "x" ? 1.6 : 0.15, along === "x" ? 0.15 : 1.6), lineMat);
+        dash.rotation.x = -Math.PI / 2;
+        dash.position.set(along === "x" ? k : c, 0.02, along === "x" ? c : k);
+        scene.add(dash);
+      }
+    }
+  }
+
+  const places = new Map();
+  const geos = {
+    box: new THREE.BoxGeometry(1, 1, 1),
+    cylinder: new THREE.CylinderGeometry(0.5, 0.5, 1, 20),
+    cone: new THREE.ConeGeometry(0.5, 1, 20),
+    sphere: new THREE.SphereGeometry(0.5, 20, 14),
+  };
+
+  function addPlace(row) {
+    if (places.has(row.id)) return;
+    const group = new THREE.Group();
+    for (const p of row.parts) {
+      const mesh = new THREE.Mesh(geos[p.shape] || geos.box, new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.8 }));
+      mesh.position.set(p.x, p.y, p.z);
+      mesh.scale.set(p.w, p.h, p.shape === "box" ? p.d : p.w);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+    const tag = label(row.name);
+    tag.scale.set(4, 1, 1);
+    tag.position.y = 10;
+    group.add(tag);
+    group.position.set(row.x, 0, row.z);
+    group.scale.setScalar(0.01);
+    scene.add(group);
+    places.set(row.id, { group, born: performance.now() });
+  }
+
   const figures = new Map();
   const clock = new THREE.Clock();
   let follow = null;
@@ -302,6 +349,18 @@ export function createWorld(container) {
   function collide() {
     const list = [...figures.values()];
     const now = performance.now();
+    for (const fig of list) {
+      if (fig.id !== mine && fig.remoteUntil > now) continue;
+      for (const pl of places.values()) {
+        const dx = fig.body.position.x - pl.group.position.x;
+        const dz = fig.body.position.z - pl.group.position.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 3.6 && d > 0.001) {
+          fig.body.position.x = pl.group.position.x + dx / d * 3.6;
+          fig.body.position.z = pl.group.position.z + dz / d * 3.6;
+        }
+      }
+    }
     for (let i = 0; i < list.length; i++) {
       for (let j = i + 1; j < list.length; j++) {
         const a = list[i], b = list[j];
@@ -330,6 +389,11 @@ export function createWorld(container) {
     const t = clock.elapsedTime;
     for (const fig of figures.values()) step(fig, dt, t);
     collide();
+    const nowMs = performance.now();
+    for (const pl of places.values()) {
+      const e = Math.min(1, (nowMs - pl.born) / 900);
+      pl.group.scale.setScalar(e < 1 ? 0.01 + (1 - Math.pow(1 - e, 3)) * 1.08 - Math.sin(e * Math.PI) * 0.08 : 1);
+    }
     for (const mesh of stars.values()) { mesh.rotation.y += dt * 2; mesh.position.y = 0.9 + Math.sin(t * 3 + mesh.position.x) * 0.15; }
     if (follow && figures.has(follow)) {
       const p = figures.get(follow).body.position;
@@ -353,6 +417,12 @@ export function createWorld(container) {
     has: id => figures.has(id),
     count: () => figures.size,
     setInput(x, y) { input.set(x, y); },
+    addPlace,
+    spotAhead() {
+      const fig = figures.get(mine);
+      if (!fig) return { x: 0, z: 0 };
+      return { x: fig.body.position.x + Math.sin(fig.heading) * 5, z: fig.body.position.z + Math.cos(fig.heading) * 5 };
+    },
     onStar(fn) { onCollect = fn; },
     take,
     collected: () => [...collected],
@@ -461,9 +531,27 @@ export async function connect(db, world, { onCount, onFigures, onWorld, onScores
     room.track(me);
   });
 
+  db.channel("places-feed")
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "places" }, change => {
+      if (change.new?.world === n) world.addPlace(change.new);
+    })
+    .subscribe();
+  db.from("places").select("*").eq("world", n).then(({ data }) => (data || []).forEach(p => world.addPlace(p)));
+
   refresh();
   return {
     world: n,
+    async build(prompt) {
+      const spot = world.spotAhead();
+      const { data, error } = await db.functions.invoke("build-place", { body: { prompt, world: n, ...spot } });
+      if (error || !data?.place) {
+        let msg = "Couldn't build that, try something else";
+        try { msg = (await error.context.json()).error || msg; } catch {}
+        throw new Error(msg);
+      }
+      world.addPlace(data.place);
+      return data.place;
+    },
     send: move => send("move", move),
     emote: (id, kind) => { world.emote(id, kind); send("emote", { id, kind }); },
   };

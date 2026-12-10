@@ -44,3 +44,6 @@ html, body { height: 100%; overflow: hidden; background: #fff; color: #1d1d1f; f
   .keys { display: inline; }
   .emotes { max-width: none; right: 12px; justify-content: center; }
 }
+.small.build { background: #ffc531; color: #1d1d1f; }
+#build-sheet { z-index: 5; }
+button:disabled { opacity: .6; }

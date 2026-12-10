@@ -64,6 +64,8 @@
     <p id="build-error" class="error" hidden></p>
   </section>
 
+  <button id="love" class="love" hidden>&#9829; Love this place</button>
+
   <div id="loader" class="loader" hidden><span class="spin"></span><span id="loader-text">Building your place…</span></div>
 
   <div id="me" class="me" hidden>
@@ -181,6 +183,25 @@
       }
       $("build-go").disabled = false;
       $("build-go").textContent = "Build it";
+    };
+
+    let nearId = null;
+    const loved = new Set(JSON.parse(localStorage.getItem("loved") || "[]"));
+    world.onNear(id => {
+      nearId = id;
+      $("love").hidden = !id;
+      $("love").disabled = loved.has(id);
+      $("love").innerHTML = loved.has(id) ? "&#9829; Loved" : "&#9829; Love this place";
+    });
+    $("love").onclick = async () => {
+      if (!nearId || loved.has(nearId)) return;
+      const id = nearId;
+      loved.add(id);
+      localStorage.setItem("loved", JSON.stringify([...loved]));
+      $("love").disabled = true;
+      $("love").innerHTML = "&#9829; Loved";
+      const link = await waitForRoom;
+      await link.heart(id);
     };
 
     let shirtTimer = null;

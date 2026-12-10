@@ -58,3 +58,5 @@ button:disabled { opacity: .6; }
 .cell.on { outline: 3px solid #1d1d1f; outline-offset: 2px; }
 .swatches { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; margin-top: 10px; }
 .sw { aspect-ratio: 1; border-radius: 50%; border: 1px solid #ddd; cursor: pointer; padding: 0; }
+.love { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(max(env(safe-area-inset-bottom), 12px) + 120px); border: 0; border-radius: 99px; padding: 14px 24px; background: #ff4d6d; color: #fff; font-size: 17px; font-weight: 700; font-family: inherit; box-shadow: 0 8px 24px rgba(255, 77, 109, .35); z-index: 4; cursor: pointer; }
+.love:disabled { opacity: 1; background: #ffb3c1; }

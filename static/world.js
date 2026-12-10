@@ -192,6 +192,29 @@ export function createWorld(container) {
     sphere: new THREE.SphereGeometry(0.5, 20, 14),
   };
 
+  const pendingHearts = new Map();
+  let nearPlace = null;
+  let onNear = null;
+
+  function setHearts(id, n) {
+    pendingHearts.set(id, n);
+    const pl = places.get(id);
+    if (!pl || pl.count === n) return;
+    pl.count = n;
+    const ctx = pl.heartCanvas.getContext("2d");
+    ctx.clearRect(0, 0, 256, 96);
+    ctx.fillStyle = "rgba(255,255,255,.95)";
+    ctx.beginPath();
+    ctx.roundRect(38, 10, 180, 76, 38);
+    ctx.fill();
+    ctx.font = "700 54px -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#ff4d6d";
+    ctx.fillText("\u2665 " + n, 128, 50);
+    pl.heartTex.needsUpdate = true;
+  }
+
   function addPlace(row, owner) {
     if (places.has(row.id)) return;
     const group = new THREE.Group();
@@ -217,12 +240,21 @@ export function createWorld(container) {
       who.position.y = 1.5;
       float.add(who);
     }
+    const heartCanvas = document.createElement("canvas");
+    heartCanvas.width = 256;
+    heartCanvas.height = 96;
+    const heartTex = new THREE.CanvasTexture(heartCanvas);
+    const hearts = new THREE.Sprite(new THREE.SpriteMaterial({ map: heartTex, depthWrite: false }));
+    hearts.scale.set(2.4, 0.9, 1);
+    hearts.position.y = -1.5;
+    float.add(hearts);
     float.position.y = 11.6;
     group.add(float);
     group.position.set(row.x, 0, row.z);
     group.scale.setScalar(0.01);
     scene.add(group);
-    places.set(row.id, { group, float, born: performance.now() });
+    places.set(row.id, { group, float, heartCanvas, heartTex, born: performance.now(), count: -1 });
+    setHearts(row.id, pendingHearts.get(row.id) || 0);
   }
 
   const figures = new Map();
@@ -493,6 +525,16 @@ export function createWorld(container) {
     const t = clock.elapsedTime;
     for (const fig of figures.values()) step(fig, dt, t);
     collide();
+    const me = figures.get(mine);
+    let near = null;
+    if (me) {
+      let best = 7.5;
+      for (const [id, pl] of places) {
+        const d = Math.hypot(me.body.position.x - pl.group.position.x, me.body.position.z - pl.group.position.z);
+        if (d < best) { best = d; near = id; }
+      }
+    }
+    if (near !== nearPlace) { nearPlace = near; onNear?.(near); }
     for (const cloud of clouds) {
       cloud.position.x += cloud.userData.speed * dt;
       if (cloud.position.x > 70) cloud.position.x = -70;
@@ -526,6 +568,8 @@ export function createWorld(container) {
     count: () => figures.size,
     setInput(x, y) { input.set(x, y); },
     addPlace,
+    setHearts,
+    onNear(fn) { onNear = fn; },
     spotAhead() {
       const fig = figures.get(mine);
       if (!fig) return { x: 0, z: 0 };
@@ -634,9 +678,20 @@ export async function connect(db, world, { onCount, onFigures, onWorld, onScores
   }
   db.from("places").select("*").eq("world", n).then(({ data }) => (data || []).forEach(p => world.addPlace(p, ownerOf(p.user_id))));
 
+  const heartCount = new Map();
+  const bump = id => { heartCount.set(id, (heartCount.get(id) || 0) + 1); world.setHearts(id, heartCount.get(id)); };
+  db.from("hearts").select("place_id").then(({ data }) => (data || []).forEach(h => bump(h.place_id)));
+  db.channel("hearts-feed")
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "hearts" }, change => bump(change.new.place_id))
+    .subscribe();
+
   refresh();
   return {
     world: n,
+    async heart(placeId) {
+      const { error } = await db.from("hearts").insert({ place_id: placeId });
+      return !error;
+    },
     async build(what) {
       const spot = world.spotAhead();
       const { data, error } = await db.functions.invoke("build-place", { body: { ...what, world: n, ...spot } });

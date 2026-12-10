@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
-const AREA = 10;
+const AREA = 16;
 const speeds = { stroll: 1.2, bounce: 1.6, zoom: 3.2, wobble: 1 };
 
 export function createWorld(container) {
@@ -24,7 +24,7 @@ export function createWorld(container) {
   const skyTexture = new THREE.CanvasTexture(skyCanvas);
   skyTexture.colorSpace = THREE.SRGBColorSpace;
   scene.background = skyTexture;
-  scene.fog = new THREE.Fog("#d6f0ff", 45, 110);
+  scene.fog = new THREE.Fog("#d6f0ff", 60, 140);
 
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
   camera.position.set(0, 6, 14);
@@ -44,7 +44,7 @@ export function createWorld(container) {
   Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30 });
   scene.add(sun);
 
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(80, 64), new THREE.MeshStandardMaterial({ color: "#ffffff" }));
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(110, 64), new THREE.MeshStandardMaterial({ color: "#ffffff" }));
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
@@ -60,15 +60,45 @@ export function createWorld(container) {
     scene.add(m);
     return m;
   }
-  const lanes = [-14, 0, 14];
-  for (const c of lanes) {
-    flat(80, 3.4, roadMat, 0, 0.01, c);
-    flat(3.4, 80, roadMat, c, 0.012, 0);
-    for (const e of [-1.55, 1.55]) {
-      flat(80, 0.1, whiteMat, 0, 0.02, c + e);
-      flat(0.1, 80, whiteMat, c + e, 0.022, 0);
+  const lanes = [-28, -14, 0, 14, 28];
+  const grassMat = new THREE.MeshStandardMaterial({ color: "#8fd46f", roughness: 1 });
+  const blocks = [-35, -21, -7, 7, 21, 35];
+  for (const bx of blocks) for (const bz of blocks) flat(10.4, 10.4, grassMat, bx, 0.005, bz);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: "#8a5a3b" });
+  const leafMats = ["#3fae5a", "#56c271", "#2e9b4f", "#7ccf5b"].map(c => new THREE.MeshStandardMaterial({ color: c, flatShading: true }));
+  const trunkGeo = new THREE.CylinderGeometry(0.15, 0.2, 1, 6);
+  const leafGeo = new THREE.ConeGeometry(0.9, 2, 7);
+  const bushGeo = new THREE.IcosahedronGeometry(0.6, 0);
+  for (const bx of blocks) for (const bz of blocks) {
+    for (const [ox, oz] of [[-4.4, -4.4], [4.4, -4.4], [-4.4, 4.4], [4.4, 4.4]]) {
+      const tree = new THREE.Group();
+      const h = 0.8 + Math.random() * 0.6;
+      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+      trunk.position.y = 0.5;
+      const leaves = new THREE.Mesh(leafGeo, leafMats[Math.floor(Math.random() * leafMats.length)]);
+      leaves.position.y = 1.9;
+      leaves.castShadow = trunk.castShadow = true;
+      tree.add(trunk, leaves);
+      tree.scale.setScalar(h);
+      tree.position.set(bx + ox, 0, bz + oz);
+      scene.add(tree);
     }
-    for (let k = -38; k <= 38; k += 3) {
+    for (const [ox, oz] of [[0, -4.6], [0, 4.6], [-4.6, 0], [4.6, 0]]) {
+      const bush = new THREE.Mesh(bushGeo, leafMats[Math.floor(Math.random() * leafMats.length)]);
+      bush.position.set(bx + ox, 0.4, bz + oz);
+      bush.scale.set(1.2, 0.8, 1);
+      bush.castShadow = true;
+      scene.add(bush);
+    }
+  }
+  for (const c of lanes) {
+    flat(100, 3.4, roadMat, 0, 0.01, c);
+    flat(3.4, 100, roadMat, c, 0.012, 0);
+    for (const e of [-1.55, 1.55]) {
+      flat(100, 0.1, whiteMat, 0, 0.02, c + e);
+      flat(0.1, 100, whiteMat, c + e, 0.022, 0);
+    }
+    for (let k = -48; k <= 48; k += 3) {
       if (lanes.some(l => Math.abs(l - k) < 2.6)) continue;
       flat(1.4, 0.16, yellowMat, k, 0.025, c);
       flat(0.16, 1.4, yellowMat, c, 0.027, k);

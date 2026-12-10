@@ -3,180 +3,49 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>The Wall</title>
-  <link rel="stylesheet" href="style.css">
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <title>Stick World</title>
+  <link rel="stylesheet" href="world.css">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
   <script src="config.js"></script>
 </head>
-<body class="screen">
-  <header class="top">
-    <h1 class="title" style="margin:0">The wall</h1>
-    <span id="live" class="chip"><i data-lucide="radio"></i><span>Connecting</span></span>
+<body>
+  <div id="world" class="world"></div>
+
+  <header class="hud big">
+    <h1>Stick World</h1>
+    <span class="pill"><b id="count">0</b> online</span>
+    <span class="pill"><b id="figs">0</b> in the world</span>
   </header>
 
-  <div class="layout">
-    <section id="wall" class="wall"><p id="empty" class="empty">No drawings yet. Be the first.</p></section>
-    <aside class="side">
-      <section class="card">
-        <div class="row">
-          <i data-lucide="users" class="icon"></i>
-          <div>
-            <div id="count" class="count">0</div>
-            <div id="count-label" class="sub">people in the room</div>
-          </div>
-        </div>
-        <div class="stats">
-          <div><b id="total">0</b><span>drawings</span></div>
-          <div><b id="right">0%</b><span>guessed right</span></div>
-          <div><b id="first">0</b><span>first try</span></div>
-        </div>
-      </section>
-      <section class="card">
-        <div class="label">Stumped the AI</div>
-        <ol id="stumpers" class="stumpers"></ol>
-        <p id="no-stumpers" class="sub">Nobody yet. Draw something tricky.</p>
-      </section>
-      <section class="card qr-card">
-        <div class="label">Scan to join</div>
-        <div class="qr-box qr"></div>
-        <p id="link" class="qr-link"></p>
-      </section>
-    </aside>
-  </div>
+  <aside class="join">
+    <div class="label">Draw your face, then scan</div>
+    <div id="qr" class="qr"></div>
+    <p id="link" class="sub"></p>
+  </aside>
 
-  <div id="join" class="overlay" hidden>
-    <h1 class="title">Draw an animal, then scan</h1>
-    <div class="qr-box qr"></div>
-    <p class="sub" style="font-size:20px"><span id="join-count">0</span> people in the room</p>
-  </div>
+  <script type="module">
+    import { createWorld, connect } from "./world.js";
 
-  <script>
     const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
     const $ = id => document.getElementById(id);
-    const rows = new Map();
-    const tiles = new Map();
-
     const joinUrl = location.origin + "/";
     const qr = qrcode(0, "M");
     qr.addData(joinUrl);
     qr.make();
-    document.querySelectorAll(".qr").forEach(box => box.innerHTML = qr.createSvgTag({ cellSize: 6, margin: 2, scalable: true }));
+    $("qr").innerHTML = qr.createSvgTag({ cellSize: 6, margin: 2, scalable: true });
     $("link").textContent = joinUrl.replace("https://", "").replace(/\/$/, "");
-    document.addEventListener("keydown", e => { if (e.key.toLowerCase() === "j") $("join").hidden = !$("join").hidden; });
+    document.addEventListener("keydown", e => { if (e.key.toLowerCase() === "j") document.body.classList.toggle("hide-join"); });
 
-    function nice(word) {
-      return word ? word.charAt(0).toUpperCase() + word.slice(1) : "";
-    }
-
-    function fill(tile, row) {
-      const what = tile.querySelector(".what");
-      const chip = tile.querySelector(".chip");
-      const why = tile.querySelector(".why");
-      why.hidden = !row.reason;
-      why.textContent = row.reason ? "AI saw: " + row.reason : "";
-      what.classList.toggle("pulse", row.status === "guessing");
-      chip.hidden = row.status !== "done";
-      if (row.status === "guessing") what.textContent = "Guessing…";
-      if (row.status === "failed") what.textContent = "Couldn't guess";
-      if (row.status === "choosing") what.textContent = nice(row.guesses?.[0]?.animal) + "?";
-      if (row.status === "choosing") chip.hidden = false, chip.className = "chip", chip.textContent = "Waiting for " + row.name;
-      if (row.status === "done" && row.correct) {
-        what.textContent = nice(row.actual);
-        chip.className = "chip ok";
-        chip.textContent = "Got it, guess " + row.chosen_rank;
-      }
-      if (row.status === "done" && !row.correct) {
-        what.textContent = row.actual ? "It was a " + row.actual : "Mystery";
-        chip.className = "chip bad";
-        chip.textContent = "Missed";
-      }
-    }
-
-    function updateStats() {
-      const all = [...rows.values()];
-      const done = all.filter(r => r.status === "done");
-      const right = done.filter(r => r.correct);
-      $("total").textContent = all.length;
-      $("right").textContent = done.length ? Math.round(right.length / done.length * 100) + "%" : "0%";
-      $("first").textContent = done.filter(r => r.chosen_rank === 1).length;
-      updateStumpers(done.filter(r => !r.correct));
-    }
-
-    function updateStumpers(misses) {
-      const counts = new Map();
-      for (const r of misses) counts.set(r.name, (counts.get(r.name) || 0) + 1);
-      const top = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 5);
-      $("no-stumpers").hidden = top.length > 0;
-      $("stumpers").innerHTML = "";
-      for (const [name, n] of top) {
-        const li = document.createElement("li");
-        li.innerHTML = "<span></span><b></b>";
-        li.querySelector("span").textContent = name;
-        li.querySelector("b").textContent = n;
-        $("stumpers").append(li);
-      }
-    }
-
-    function place(row, fresh) {
-      rows.set(row.id, row);
-      updateStats();
-      if (tiles.has(row.id)) return fill(tiles.get(row.id), row);
-      $("empty")?.remove();
-      const tile = document.createElement("article");
-      tile.className = "tile";
-      tile.innerHTML = '<img alt=""><div class="body"><div class="who"></div><div class="what"></div><div class="why" hidden></div><span class="chip"></span></div>';
-      tile.querySelector(".who").textContent = row.name + " drew";
-      fill(tile, row);
-      tiles.set(row.id, tile);
-      if (fresh) {
-        $("wall").prepend(tile);
-        requestAnimationFrame(() => tile.classList.add("fresh"));
-        setTimeout(() => tile.classList.remove("fresh"), 4000);
-      } else {
-        $("wall").append(tile);
-      }
-      db.storage.from("drawings").createSignedUrl(row.photo_path, 3600).then(({ data }) => {
-        if (data) tile.querySelector("img").src = data.signedUrl;
-      });
-    }
-
-    function watchRoom() {
-      const room = db.channel("room");
-      room.on("presence", { event: "sync" }, () => {
-        const people = Object.keys(room.presenceState()).length;
-        if ($("count").textContent !== String(people)) {
-          $("count").textContent = people;
-          $("count").classList.remove("bump");
-          void $("count").offsetWidth;
-          $("count").classList.add("bump");
-        }
-        $("join-count").textContent = people;
-        $("count-label").textContent = people === 1 ? "person in the room" : "people in the room";
-      }).subscribe();
-    }
-
-    function watchWall() {
-      db.channel("wall")
-        .on("postgres_changes", { event: "*", schema: "public", table: "drawings" }, change => {
-          if (change.new?.id) place(change.new, change.eventType === "INSERT");
-        })
-        .subscribe(state => {
-          const on = state === "SUBSCRIBED";
-          $("live").className = on ? "chip ok" : "chip";
-          $("live").querySelector("span").textContent = on ? "Live" : "Connecting";
-        });
-    }
+    const world = createWorld($("world"));
 
     async function start() {
-      lucide.createIcons();
       const { data } = await db.auth.getSession();
       if (!data.session) await db.auth.signInAnonymously();
-      watchRoom();
-      watchWall();
-      const { data: list } = await db.from("drawings").select("*").order("created_at", { ascending: false }).limit(60);
-      for (const row of list || []) place(row, false);
+      connect(db, world, {
+        onCount: n => $("count").textContent = n,
+        onFigures: n => $("figs").textContent = n,
+      });
     }
     start();
   </script>

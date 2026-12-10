@@ -63,7 +63,7 @@ export function createWorld(container) {
     sphere: new THREE.SphereGeometry(0.5, 20, 14),
   };
 
-  function addPlace(row) {
+  function addPlace(row, owner) {
     if (places.has(row.id)) return;
     const group = new THREE.Group();
     for (const p of row.parts) {
@@ -76,12 +76,24 @@ export function createWorld(container) {
     }
     const tag = label(row.name);
     tag.scale.set(4, 1, 1);
-    tag.position.y = 10;
+    tag.position.y = 9.6;
     group.add(tag);
+    const float = new THREE.Group();
+    const face = new THREE.Sprite(new THREE.SpriteMaterial({ map: faceTexture(owner?.svg) }));
+    face.scale.set(2.2, 2.2, 1);
+    float.add(face);
+    if (owner?.name) {
+      const who = label(owner.name);
+      who.scale.set(3, 0.75, 1);
+      who.position.y = 1.5;
+      float.add(who);
+    }
+    float.position.y = 11.6;
+    group.add(float);
     group.position.set(row.x, 0, row.z);
     group.scale.setScalar(0.01);
     scene.add(group);
-    places.set(row.id, { group, born: performance.now() });
+    places.set(row.id, { group, float, born: performance.now() });
   }
 
   const figures = new Map();
@@ -392,6 +404,7 @@ export function createWorld(container) {
     const nowMs = performance.now();
     for (const pl of places.values()) {
       const e = Math.min(1, (nowMs - pl.born) / 900);
+      pl.float.position.y = 11.6 + Math.sin(nowMs / 600 + pl.group.position.x) * 0.3;
       pl.group.scale.setScalar(e < 1 ? 0.01 + (1 - Math.pow(1 - e, 3)) * 1.08 - Math.sin(e * Math.PI) * 0.08 : 1);
     }
     for (const mesh of stars.values()) { mesh.rotation.y += dt * 2; mesh.position.y = 0.9 + Math.sin(t * 3 + mesh.position.x) * 0.15; }
@@ -533,10 +546,14 @@ export async function connect(db, world, { onCount, onFigures, onWorld, onScores
 
   db.channel("places-feed")
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "places" }, change => {
-      if (change.new?.world === n) world.addPlace(change.new);
+      if (change.new?.world === n) world.addPlace(change.new, ownerOf(change.new.user_id));
     })
     .subscribe();
-  db.from("places").select("*").eq("world", n).then(({ data }) => (data || []).forEach(p => world.addPlace(p)));
+  function ownerOf(userId) {
+    const fig = [...rows.values()].find(r => r.user_id === userId);
+    return fig ? { svg: fig.look?.svg, name: fig.name } : null;
+  }
+  db.from("places").select("*").eq("world", n).then(({ data }) => (data || []).forEach(p => world.addPlace(p, ownerOf(p.user_id))));
 
   refresh();
   return {
@@ -549,7 +566,7 @@ export async function connect(db, world, { onCount, onFigures, onWorld, onScores
         try { msg = (await error.context.json()).error || msg; } catch {}
         throw new Error(msg);
       }
-      world.addPlace(data.place);
+      world.addPlace(data.place, ownerOf(data.place.user_id));
       return data.place;
     },
     send: move => send("move", move),

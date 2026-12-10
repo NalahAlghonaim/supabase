@@ -21,6 +21,15 @@
 
   <div id="pad" class="pad" hidden><div id="knob" class="knob"></div></div>
 
+  <div id="board" class="board" hidden><div class="label">Stars</div><ol id="scores"></ol></div>
+
+  <div id="emotes" class="emotes" hidden>
+    <button data-emote="jump" class="small">Jump</button>
+    <button data-emote="wave" class="small">Wave</button>
+    <button data-emote="dance" class="small">Dance</button>
+    <span class="keys">Move with WASD, space to jump, 2 wave, 3 dance</span>
+  </div>
+
   <section id="sheet" class="sheet">
     <div id="step-name">
       <h1>Join Stick World</h1>
@@ -73,9 +82,22 @@
       $("vibe").textContent = row.look?.vibe ? row.name + ", " + row.look.vibe : row.name;
       $("shirt-pick").hidden = false;
       $("pad").hidden = false;
+      $("emotes").hidden = false;
       if (row.look?.shirt) $("shirt").value = row.look.shirt;
       waitForRoom.then(link => world.control(myId, link.send));
       setTimeout(() => world.follow(myId), 300);
+    }
+
+    function showScores(list) {
+      $("board").hidden = list.length === 0;
+      $("scores").innerHTML = "";
+      for (const p of list) {
+        const li = document.createElement("li");
+        li.innerHTML = "<span></span><b></b>";
+        li.querySelector("span").textContent = p.name || "Someone";
+        li.querySelector("b").textContent = p.score;
+        $("scores").append(li);
+      }
     }
 
     let shirtTimer = null;
@@ -90,6 +112,14 @@
       const y = (keys.has("ArrowDown") || keys.has("s") ? 1 : 0) - (keys.has("ArrowUp") || keys.has("w") ? 1 : 0);
       world.setInput(x, y);
     }
+    function emote(kind) { waitForRoom.then(link => myId && link.emote(myId, kind)); }
+    document.querySelectorAll("[data-emote]").forEach(b => b.onclick = () => emote(b.dataset.emote));
+    addEventListener("keydown", e => {
+      if (e.target.tagName === "INPUT" || e.repeat) return;
+      if (e.key === " ") { e.preventDefault(); emote("jump"); }
+      if (e.key === "2") emote("wave");
+      if (e.key === "3") emote("dance");
+    });
     addEventListener("keydown", e => { if (e.target.tagName === "INPUT") return; keys.add(e.key.length === 1 ? e.key.toLowerCase() : e.key); keyInput(); });
     addEventListener("keyup", e => { keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key); keyInput(); });
 
@@ -199,6 +229,8 @@
         onCount: n => $("count").textContent = n,
         onFigures: n => $("figs").textContent = n,
         onWorld: n => $("wnum").textContent = n,
+        onScores: list => showScores(list),
+        name: () => localStorage.getItem("name"),
       }));
       const { data: mine } = await db.from("figures").select("*").eq("user_id", user.id).maybeSingle();
       if (mine?.status === "ready") return done(mine);

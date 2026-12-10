@@ -106,6 +106,41 @@ export function createWorld(container) {
   const line = new THREE.MeshStandardMaterial({ color: "#111111" });
   const trousers = new THREE.MeshStandardMaterial({ color: "#ffffff" });
   let mine = null;
+  const collected = new Set();
+  const stars = new Map();
+  let onCollect = null;
+  const starGeo = new THREE.OctahedronGeometry(0.35);
+  const starMat = new THREE.MeshStandardMaterial({ color: "#ffc531", emissive: "#ffb000", emissiveIntensity: 0.4, metalness: 0.3, roughness: 0.3 });
+
+  function starPos(k) {
+    const r1 = Math.abs(Math.sin(k * 12.9898 + 78.233) * 43758.5453) % 1;
+    const r2 = Math.abs(Math.sin(k * 39.3468 + 11.135) * 24634.6345) % 1;
+    const a = r1 * Math.PI * 2;
+    const r = 2 + Math.sqrt(r2) * (AREA - 2);
+    return new THREE.Vector3(Math.cos(a) * r, 0.9, Math.sin(a) * r);
+  }
+
+  function refreshStars() {
+    const want = [];
+    for (let k = 0; want.length < 8 && k < 5000; k++) if (!collected.has(k)) want.push(k);
+    for (const [k, mesh] of stars) if (!want.includes(k)) { scene.remove(mesh); stars.delete(k); }
+    for (const k of want) {
+      if (stars.has(k)) continue;
+      const mesh = new THREE.Mesh(starGeo, starMat);
+      mesh.position.copy(starPos(k));
+      mesh.castShadow = true;
+      scene.add(mesh);
+      stars.set(k, mesh);
+    }
+  }
+  refreshStars();
+
+  function take(k) {
+    if (collected.has(k)) return false;
+    collected.add(k);
+    refreshStars();
+    return true;
+  }
   const input = new THREE.Vector2();
   let onMove = null;
   let lastSent = 0;
@@ -135,7 +170,7 @@ export function createWorld(container) {
     body.add(torso, neck, legL, legR, armL, armR, head, tag);
     body.position.copy(randomSpot());
     scene.add(body);
-    return { id: row.id, row, body, legL, legR, armL, armR, head, look, target: randomSpot(), phase: Math.random() * 10, pause: 0, remoteUntil: 0, remotePos: null };
+    return { emote: null, id: row.id, row, body, legL, legR, armL, armR, head, look, target: randomSpot(), phase: Math.random() * 10, pause: 0, remoteUntil: 0, remotePos: null };
   }
 
   function add(row) {
@@ -161,7 +196,34 @@ export function createWorld(container) {
     fig.body.rotation.z = fig.look.walk === "wobble" ? swing * 0.15 : 0;
   }
 
+  function doEmote(fig, t) {
+    if (!fig.emote) return false;
+    const left = fig.emote.until - performance.now();
+    if (left <= 0) { fig.emote = null; fig.body.position.y = 0; return false; }
+    const k = fig.emote.kind;
+    const e = (1600 - left) / 1600;
+    fig.legL.rotation.x = fig.legR.rotation.x = 0;
+    if (k === "jump") {
+      fig.body.position.y = Math.max(0, Math.sin(e * Math.PI * 2)) * 1.4;
+      fig.armL.rotation.x = fig.armR.rotation.x = -2.6 * Math.sin(e * Math.PI);
+    }
+    if (k === "wave") {
+      fig.armR.rotation.x = 0;
+      fig.armR.rotation.z = 2.6 + Math.sin(t * 14) * 0.4;
+    }
+    if (k === "dance") {
+      fig.body.rotation.y += 0.25;
+      fig.body.position.y = Math.abs(Math.sin(t * 10)) * 0.3;
+      fig.armL.rotation.z = -2.4 + Math.sin(t * 10) * 0.5;
+      fig.armR.rotation.z = 2.4 - Math.sin(t * 10) * 0.5;
+    }
+    return true;
+  }
+
   function stepMine(fig, dt, t) {
+    for (const [k, mesh] of stars) {
+      if (mesh.position.distanceTo(new THREE.Vector3(fig.body.position.x, 0.9, fig.body.position.z)) < 0.9 && take(k)) onCollect?.(k);
+    }
     const moving = input.lengthSq() > 0.01;
     if (moving) {
       const forward = new THREE.Vector3();
@@ -193,6 +255,9 @@ export function createWorld(container) {
   }
 
   function step(fig, dt, t) {
+    fig.armR.rotation.z = 0.35;
+    fig.armL.rotation.z = -0.35;
+    if (doEmote(fig, t)) return;
     if (fig.id === mine) return stepMine(fig, dt, t);
     if (fig.remoteUntil > performance.now()) return stepRemote(fig, dt, t);
     const speed = speeds[fig.look.walk] || 1.2;
@@ -219,6 +284,7 @@ export function createWorld(container) {
     const dt = Math.min(clock.getDelta(), 0.05);
     const t = clock.elapsedTime;
     for (const fig of figures.values()) step(fig, dt, t);
+    for (const mesh of stars.values()) { mesh.rotation.y += dt * 2; mesh.position.y = 0.9 + Math.sin(t * 3 + mesh.position.x) * 0.15; }
     if (follow && figures.has(follow)) {
       const p = figures.get(follow).body.position;
       controls.target.lerp(new THREE.Vector3(p.x, 1.5, p.z), 0.08);
@@ -241,6 +307,13 @@ export function createWorld(container) {
     has: id => figures.has(id),
     count: () => figures.size,
     setInput(x, y) { input.set(x, y); },
+    onStar(fn) { onCollect = fn; },
+    take,
+    collected: () => [...collected],
+    emote(id, kind) {
+      const fig = figures.get(id);
+      if (fig) fig.emote = { kind, until: performance.now() + 1600 };
+    },
     control(id, send) { mine = id; onMove = send; },
     moved({ id, x, z, r, m }) {
       const fig = figures.get(id);
@@ -277,9 +350,10 @@ async function pickWorld(db, wanted) {
   return 1;
 }
 
-export async function connect(db, world, { onCount, onFigures, onWorld, wanted } = {}) {
+export async function connect(db, world, { onCount, onFigures, onWorld, onScores, wanted, name } = {}) {
   const rows = new Map();
   let online = new Set();
+  let score = 0;
   const n = await pickWorld(db, wanted);
   onWorld?.(n);
 
@@ -308,15 +382,41 @@ export async function connect(db, world, { onCount, onFigures, onWorld, wanted }
   for (const row of data || []) rows.set(row.id, row);
 
   const { data: auth } = await db.auth.getSession();
+  const me = { user_id: auth.session?.user.id, name: name?.() || "", score: 0 };
   const room = db.channel("world-" + n, { config: { presence: { key: crypto.randomUUID() }, broadcast: { self: false } } });
+  const send = (event, payload) => room.send({ type: "broadcast", event, payload });
+
   room.on("presence", { event: "sync" }, () => {
     const state = room.presenceState();
-    online = new Set(Object.values(state).flat().map(p => p.user_id).filter(Boolean));
+    const people = Object.values(state).flat();
+    online = new Set(people.map(p => p.user_id).filter(Boolean));
     onCount?.(Object.keys(state).length);
+    onScores?.(people.filter(p => p.score > 0).sort((a, b) => b.score - a.score).slice(0, 5));
     refresh();
   });
   room.on("broadcast", { event: "move" }, ({ payload }) => world.moved(payload));
-  room.subscribe(status => { if (status === "SUBSCRIBED") room.track({ user_id: auth.session?.user.id, at: Date.now() }); });
+  room.on("broadcast", { event: "emote" }, ({ payload }) => world.emote(payload.id, payload.kind));
+  room.on("broadcast", { event: "take" }, ({ payload }) => world.take(payload.k));
+  room.on("broadcast", { event: "ask" }, () => send("stars", { list: world.collected() }));
+  room.on("broadcast", { event: "stars" }, ({ payload }) => payload.list.forEach(k => world.take(k)));
+  room.subscribe(status => {
+    if (status !== "SUBSCRIBED") return;
+    room.track(me);
+    send("ask", {});
+  });
+
+  world.onStar(k => {
+    send("take", { k });
+    score += 1;
+    me.score = score;
+    me.name = name?.() || me.name;
+    room.track(me);
+  });
+
   refresh();
-  return { world: n, send: move => room.send({ type: "broadcast", event: "move", payload: move }) };
+  return {
+    world: n,
+    send: move => send("move", move),
+    emote: (id, kind) => { world.emote(id, kind); send("emote", { id, kind }); },
+  };
 }

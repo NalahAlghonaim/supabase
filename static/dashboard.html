@@ -19,6 +19,8 @@
     <span class="pill"><b id="figs">0</b> in world <b id="wnum">1</b></span>
   </header>
 
+  <div id="board" class="board big" hidden><div class="label">Star leaderboard</div><ol id="scores"></ol></div>
+
   <aside class="join">
     <div class="label">Scan to join</div>
     <div id="qr" class="qr"></div>
@@ -47,6 +49,17 @@
         onCount: n => $("count").textContent = n,
         onFigures: n => $("figs").textContent = n,
         onWorld: n => $("wnum").textContent = n,
+        onScores: list => {
+          $("board").hidden = list.length === 0;
+          $("scores").innerHTML = "";
+          for (const p of list) {
+            const li = document.createElement("li");
+            li.innerHTML = "<span></span><b></b>";
+            li.querySelector("span").textContent = p.name || "Someone";
+            li.querySelector("b").textContent = p.score;
+            $("scores").append(li);
+          }
+        },
         wanted: Number(new URLSearchParams(location.search).get("world")) || 1,
       });
     }

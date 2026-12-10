@@ -59,3 +59,8 @@ button:disabled { opacity: .6; }
 .loader { position: fixed; top: calc(max(env(safe-area-inset-top), 14px) + 52px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; background: #1d1d1f; color: #fff; border-radius: 99px; padding: 12px 20px; font-weight: 600; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); z-index: 6; }
 .spin { width: 18px; height: 18px; border: 3px solid rgba(255, 255, 255, .3); border-top-color: #ffc531; border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.mypal { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+.cell { aspect-ratio: 2 / 1; border-radius: 12px; border: 1px solid #ddd; cursor: pointer; }
+.cell.on { outline: 3px solid #1d1d1f; outline-offset: 2px; }
+.swatches { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; margin-top: 10px; }
+.sw { aspect-ratio: 1; border-radius: 50%; border: 1px solid #ddd; cursor: pointer; padding: 0; }
